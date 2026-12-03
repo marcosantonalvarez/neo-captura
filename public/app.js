@@ -236,6 +236,8 @@ function iniciar() {
   $("conectar").onclick = async () => {
     if (!navigator.bluetooth) return;
     try {
+      const disponible = await navigator.bluetooth.getAvailability?.().catch(() => true);
+      if (disponible === false) return aviso("El Bluetooth del ordenador está desactivado: actívalo y vuelve a pulsar «Conectar bolígrafo».");
       sdk ??= await import("./vendor/web_pen_sdk/web_pen_sdk.js");
       sdk.PenHelper.debugMode?.(false);
       const dispositivo = await navigator.bluetooth.requestDevice({ filters: FILTROS });
@@ -249,7 +251,8 @@ function iniciar() {
       sdk.PenHelper.connectingQueue = [];
       sdk.PenHelper.connectDevice(dispositivo);
     } catch (e) {
-      if (e?.name !== "NotFoundError") aviso(`No se pudo conectar: ${e?.message || e}`);
+      if (/adapter/i.test(e?.message)) aviso("Google Chrome no puede usar el Bluetooth: actívalo en el ordenador (en Mac, permite a Google Chrome usarlo en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).");
+      else if (e?.name !== "NotFoundError") aviso(`No se pudo conectar: ${e?.message || e}`);
     }
   };
 
