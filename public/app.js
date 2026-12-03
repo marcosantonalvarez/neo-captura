@@ -118,8 +118,8 @@ function iniciar() {
   const $ = (id) => document.getElementById(id);
   const ctx = $("lienzo").getContext("2d");
   const escala = $("lienzo").width / 210; // px por mm de una hoja A4
-  const estado = (texto) => { $("estado").textContent = texto; };
-  let sdk = null, conectado = false, probada = false, previo = null, puntos = 0;
+  const aviso = (texto = "") => { $("aviso").textContent = texto; };
+  let sdk = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "";
 
   const captura = crearCaptura((q, primero) => {
     const p = { x: q.x * MM_POR_NCODE * escala, y: q.y * MM_POR_NCODE * escala };
@@ -128,19 +128,35 @@ function iniciar() {
       ctx.beginPath(); ctx.moveTo(previo.x, previo.y); ctx.lineTo(p.x, p.y); ctx.stroke();
     }
     previo = p;
-    if (captura.grabando) estado(`Grabando: ${++puntos} puntos.`);
+    if (captura.grabando) { puntos++; pintar(); }
   });
   const lector = crearLector(captura.evento);
   escucharCrudo(lector);
   globalThis.neoPaquete = lector; // para probar sin bolígrafo: neoPaquete(bytes, horaDeLlegada)
 
-  const botones = () => {
-    $("conectar").disabled = conectado;
-    $("grabar").disabled = !conectado || captura.grabando;
-    $("guardar").disabled = !captura.grabando;
-  };
+  function pintar() {
+    const texto = !conectado ? (captura.grabando ? "Bolígrafo desconectado · grabación abierta" : "Sin conectar")
+      : captura.grabando ? "Bolígrafo conectado · grabando" : "Bolígrafo conectado · en pausa";
+    $("estado").textContent = texto;
+    $("estado").className = `estado ${conectado ? (captura.grabando ? "grabando" : "conectado") : ""}`;
+    $("puntos").textContent = puntos ? `${puntos.toLocaleString("es-ES")} puntos` : "";
+    $("conectar").hidden = conectado;
+    $("alternar").textContent = captura.grabando ? "Parar" : "Empezar";
+    $("alternar").disabled = !conectado && !captura.grabando;
+    for (const id of ["svc", "csv", "json"]) $(id).disabled = !puntos;
+  }
 
-  if (!navigator.bluetooth) estado("Este navegador no puede conectar con el bolígrafo. Abre la aplicación en Google Chrome, en un ordenador.");
+  function empezar() {
+    captura.trazos = [];
+    captura.grabando = true;
+    puntos = 0;
+    sello = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+    ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
+    aviso();
+    pintar();
+  }
+
+  if (!navigator.bluetooth) aviso("Este navegador no puede conectar con el bolígrafo. Abre la aplicación en Google Chrome, en un ordenador.");
 
   $("conectar").onclick = async () => {
     if (!navigator.bluetooth) return;
@@ -148,57 +164,57 @@ function iniciar() {
       sdk ??= await import("./vendor/web_pen_sdk/web_pen_sdk.js");
       sdk.PenHelper.debugMode?.(false);
       const dispositivo = await navigator.bluetooth.requestDevice({ filters: FILTROS });
-      estado("Conectando…");
+      aviso("Conectando…");
       probada = false;
       sdk.PenHelper.dotCallback = () => {};
       sdk.PenHelper.messageCallback = (_mac, tipo) => mensaje(tipo, dispositivo);
       sdk.PenHelper.connectDevice(dispositivo);
     } catch (e) {
-      if (e?.name !== "NotFoundError") estado(`No se pudo conectar: ${e?.message || e}`);
+      if (e?.name !== "NotFoundError") aviso(`No se pudo conectar: ${e?.message || e}`);
     }
   };
 
   function mensaje(tipo, dispositivo) {
     const boli = sdk.PenHelper.pens.find((p) => p.device === dispositivo) || sdk.PenHelper.pens.at(-1);
-    if (tipo === 1) { // autorizado
+    if (tipo === 1) { // autorizado: se graba desde ya
       conectado = true;
       try { boli.mClientV2.ReqSetupDownSampling(false); } catch { /* sin cambio */ }
-      estado(captura.grabando ? "Bolígrafo reconectado. Sigue grabando." : "Bolígrafo conectado.");
+      aviso();
+      if (!captura.grabando) empezar();
     } else if (tipo === 2) { // pide contraseña: se prueba 0000 una sola vez
       if (!probada) { probada = true; boli?.InputPassword?.("0000"); }
-      else estado("El bolígrafo tiene contraseña. Quítala con la aplicación Neo Studio y vuelve a conectar.");
+      else aviso("El bolígrafo tiene contraseña. Quítala con la aplicación Neo Studio y vuelve a conectar.");
     } else if (tipo === 4) { // desconectado
       conectado = false;
-      estado("Bolígrafo desconectado. Pulsa «Conectar bolígrafo» y vuelve a elegirlo en la lista.");
+      aviso("Se ha perdido la conexión. Pulsa «Conectar bolígrafo» y vuelve a elegirlo en la lista.");
     }
-    botones();
+    pintar();
   }
 
-  $("grabar").onclick = () => {
-    captura.trazos = [];
-    captura.grabando = true;
-    puntos = 0;
-    ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
-    estado("Grabando: escribe en la libreta.");
-    botones();
+  $("alternar").onclick = () => {
+    if (captura.grabando) { captura.grabando = false; pintar(); }
+    else empezar();
   };
+  $("svc").onclick = () => descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase));
+  $("csv").onclick = () => descargar(`neo_${sello}.csv`, generarCsv(captura.trazos, captura.desfase));
+  $("json").onclick = () => descargar(`neo_${sello}.json`, generarJson(captura.trazos, captura.desfase, `neo_${sello}.svc`));
 
-  $("guardar").onclick = () => {
-    captura.grabando = false;
-    const nombre = ($("nombre").value.trim() || "captura").replace(/[^\w.-]+/g, "_");
-    const svc = generarSvc(captura.trazos, captura.desfase);
-    descargar(`${nombre}.svc`, svc);
-    descargar(`${nombre}.csv`, generarCsv(captura.trazos, captura.desfase));
-    descargar(`${nombre}.json`, generarJson(captura.trazos, captura.desfase, `${nombre}.svc`));
-    estado(`Guardados ${nombre}.svc (${svc.split("\n")[0]} filas), .csv y .json.`);
-    botones();
-  };
-
-  addEventListener("beforeunload", (e) => { if (captura.grabando && puntos) e.preventDefault(); });
-  botones();
+  addEventListener("beforeunload", (e) => { if (puntos) e.preventDefault(); });
+  pintar();
 }
 
-function descargar(nombre, texto) {
+// Abre el diálogo de «Guardar como» del sistema (Chrome); si no existe, descarga normal.
+async function descargar(nombre, texto) {
+  if (globalThis.showSaveFilePicker) {
+    try {
+      const ext = nombre.split(".").pop();
+      const fichero = await showSaveFilePicker({ suggestedName: nombre, types: [{ description: `Fichero .${ext}`, accept: { "text/plain": [`.${ext}`] } }] });
+      const w = await fichero.createWritable();
+      await w.write(texto);
+      await w.close();
+    } catch (e) { if (e?.name !== "AbortError") alert(`No se pudo guardar: ${e?.message || e}`); }
+    return;
+  }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([texto], { type: "text/plain" }));
   a.download = nombre;

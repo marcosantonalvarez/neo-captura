@@ -7,33 +7,47 @@
 <title>Neo Captura</title>
 <link rel="icon" href="data:,">
 <style>
-  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: #f4f4f4; color: #1a1a1a; }
-  main { max-width: 860px; margin: 32px auto; padding: 0 16px; display: grid; grid-template-columns: 280px 1fr; gap: 28px; align-items: start; }
-  h1 { font-size: 22px; margin: 0 0 20px; }
-  button { display: block; width: 100%; margin: 0 0 10px; padding: 11px; font-size: 15px; border: 0; border-radius: 6px; background: #1a1a1a; color: #fff; cursor: pointer; }
-  button:disabled { background: #c4c4c4; cursor: default; }
-  label { display: block; font-size: 13px; color: #555; margin: 8px 0 4px; }
-  input { width: 100%; box-sizing: border-box; padding: 9px; font-size: 15px; margin-bottom: 14px; border: 1px solid #ccc; border-radius: 6px; }
-  #estado { font-size: 14px; color: #333; min-height: 42px; }
-  canvas { background: #fff; border: 1px solid #ddd; width: 100%; max-width: 420px; }
-  footer { font-size: 12px; color: #777; margin-top: 28px; }
-  @media (max-width: 700px) { main { grid-template-columns: 1fr; } }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: #f2f2f0; color: #1c1c1c; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; background: #fff; border-bottom: 1px solid #e4e4e0; }
+  h1 { font-size: 18px; margin: 0; letter-spacing: -0.01em; }
+  .estado { font-size: 14px; padding: 6px 12px; border-radius: 999px; background: #ececea; color: #555; }
+  .estado::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #aaa; margin-right: 8px; vertical-align: 1px; }
+  .estado.conectado { background: #e6f4ea; color: #1e6b34; }
+  .estado.conectado::before { background: #2e9e4f; }
+  .estado.grabando { background: #fdeaea; color: #a4262c; }
+  .estado.grabando::before { background: #d93838; animation: latido 1.2s infinite; }
+  @keyframes latido { 50% { opacity: 0.3; } }
+  main { display: flex; flex-direction: column; align-items: center; padding: 24px 16px 32px; gap: 14px; }
+  .barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; }
+  button { padding: 10px 18px; font-size: 15px; border: 1px solid #1c1c1c; border-radius: 8px; background: #1c1c1c; color: #fff; cursor: pointer; }
+  button.suave { background: #fff; color: #1c1c1c; }
+  button:disabled { opacity: 0.35; cursor: default; }
+  .separador { width: 1px; height: 26px; background: #d6d6d2; margin: 0 4px; }
+  #puntos { font-size: 13px; color: #777; min-height: 18px; }
+  #aviso { font-size: 14px; color: #a4262c; min-height: 18px; text-align: center; max-width: 560px; }
+  canvas { background: #fff; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 6px 24px rgba(0,0,0,0.06); width: min(420px, 100%); }
+  footer { text-align: center; font-size: 12px; color: #888; padding-bottom: 24px; }
 </style>
 </head>
 <body>
+<header>
+  <h1>Neo Captura</h1>
+  <span id="estado" class="estado">Sin conectar</span>
+</header>
 <main>
-  <section>
-    <h1>Neo Captura</h1>
+  <div class="barra">
     <button id="conectar">Conectar bolígrafo</button>
-    <label for="nombre">Nombre del fichero</label>
-    <input id="nombre" value="captura" autocomplete="off">
-    <button id="grabar" disabled>Grabar</button>
-    <button id="guardar" disabled>Parar y guardar .svc</button>
-    <p id="estado">Sin conectar.</p>
-    <footer>Dudas: info@weshearn.com</footer>
-  </section>
+    <button id="alternar" class="suave" disabled>Empezar</button>
+    <span class="separador"></span>
+    <button id="svc" class="suave" disabled>Guardar .svc</button>
+    <button id="csv" class="suave" disabled>.csv</button>
+    <button id="json" class="suave" disabled>.json</button>
+  </div>
+  <div id="aviso"></div>
   <canvas id="lienzo" width="420" height="594"></canvas>
+  <div id="puntos"></div>
 </main>
+<footer>Dudas: info@weshearn.com</footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>
