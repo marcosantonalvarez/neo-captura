@@ -231,13 +231,15 @@ function iniciar() {
     pintar();
   }
 
-  if (!navigator.bluetooth) aviso("Este navegador no puede conectar con el bolígrafo. Abre la aplicación en Google Chrome, en un ordenador.");
+  const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent);
+  if (!navigator.bluetooth) aviso(linux ? "En Linux, Chrome trae el Bluetooth desactivado: abre chrome://flags/#enable-web-bluetooth, ponlo en «Enabled» y reinicia Chrome."
+    : "Este navegador no puede conectar con el bolígrafo. Abre la aplicación en Google Chrome, en un ordenador.");
 
   $("conectar").onclick = async () => {
     if (!navigator.bluetooth) return;
     try {
       const disponible = await navigator.bluetooth.getAvailability?.().catch(() => true);
-      if (disponible === false) return aviso("El Bluetooth del ordenador está desactivado: actívalo y vuelve a pulsar «Conectar bolígrafo».");
+      if (disponible === false) return aviso("Este ordenador no tiene Bluetooth o Chrome no lo detecta.");
       sdk ??= await import("./vendor/web_pen_sdk/web_pen_sdk.js");
       sdk.PenHelper.debugMode?.(false);
       const dispositivo = await navigator.bluetooth.requestDevice({ filters: FILTROS });
