@@ -151,7 +151,8 @@ function iniciar() {
     captura.trazos = [];
     captura.grabando = true;
     puntos = 0;
-    sello = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+    const d = new Date(), z = (n) => String(n).padStart(2, "0"); // hora local en el nombre del fichero
+    sello = `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
     ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
     aviso();
     pintar();
