@@ -34,7 +34,7 @@ function descodificar(raw, llegada, alEvento) {
   const d = raw.slice(conResultado ? 4 : 3);
   if (cmd === 0x69) alEvento({ tipo: "bajada", tBoli: u64(d, 1), llegada });
   else if (cmd === 0x6a) alEvento({ tipo: "subida", tBoli: u64(d, 1), llegada });
-  else if (cmd === 0x6c) alEvento({ tipo: "punto", dt: d[1], p: u16(d, 2), x: u16(d, 4) + d[8] / 100, y: u16(d, 6) + d[9] / 100,
+  else if (cmd === 0x6c) alEvento({ tipo: "punto", dt: d[1], p: u16(d, 2), x: (u16(d, 4) * 100 + d[8]) / 100, y: (u16(d, 6) * 100 + d[9]) / 100,
     tx: d[10], ty: d[11], giro: u16(d, 12) });
   else if (cmd === 0x6d) alEvento({ tipo: "error", dt: d[1] }); // imagen sin leer: también avanza el reloj
 }
@@ -111,7 +111,6 @@ export function generarJson(trazos, desfase, fichero) {
       azimut_altitud: "0 (el bolígrafo no los da en grados)", estado_0: "una fila al levantar y otra antes de apoyar" },
   }, null, 2) + "\n";
 }
-
 // ---------- Interfaz ----------
 if (typeof document !== "undefined") iniciar();
 
@@ -120,7 +119,7 @@ function iniciar() {
   const ctx = $("lienzo").getContext("2d");
   const escala = $("lienzo").width / ANCHO_HOJA_MM; // px por mm de la página
   const aviso = (texto = "") => { $("aviso").textContent = texto; };
-  let sdk = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "";
+  let sdk = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "", pendiente = false;
 
   const captura = crearCaptura((q, primero) => {
     const p = { x: q.x * MM_POR_NCODE * escala, y: q.y * MM_POR_NCODE * escala };
@@ -129,7 +128,7 @@ function iniciar() {
       ctx.beginPath(); ctx.moveTo(previo.x, previo.y); ctx.lineTo(p.x, p.y); ctx.stroke();
     }
     previo = p;
-    if (captura.grabando) { puntos++; pintar(); }
+    if (captura.grabando) { puntos++; pendiente = true; pintar(); }
   });
   const lector = crearLector(captura.evento);
   escucharCrudo(lector);
@@ -148,6 +147,8 @@ function iniciar() {
   }
 
   function empezar() {
+    if (pendiente && !confirm("La grabación actual no se ha guardado en .svc. ¿Borrarla y empezar una nueva?")) return;
+    pendiente = false;
     captura.trazos = [];
     captura.grabando = true;
     puntos = 0;
@@ -182,7 +183,8 @@ function iniciar() {
       conectado = true;
       try { boli.mClientV2.ReqSetupDownSampling(false); } catch { /* sin cambio */ }
       aviso();
-      if (!captura.grabando) empezar();
+      if (!captura.grabando && !pendiente) empezar();
+      else if (!captura.grabando) aviso("Hay una grabación sin guardar: guárdala o pulsa «Empezar» para una nueva.");
     } else if (tipo === 2) { // pide contraseña: se prueba 0000 una sola vez
       if (!probada) { probada = true; boli?.InputPassword?.("0000"); }
       else aviso("El bolígrafo tiene contraseña. Quítala con la aplicación Neo Studio y vuelve a conectar.");
@@ -197,11 +199,11 @@ function iniciar() {
     if (captura.grabando) { captura.grabando = false; pintar(); }
     else empezar();
   };
-  $("svc").onclick = () => descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase));
+  $("svc").onclick = async () => { if (await descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase))) pendiente = false; };
   $("csv").onclick = () => descargar(`neo_${sello}.csv`, generarCsv(captura.trazos, captura.desfase));
   $("json").onclick = () => descargar(`neo_${sello}.json`, generarJson(captura.trazos, captura.desfase, `neo_${sello}.svc`));
 
-  addEventListener("beforeunload", (e) => { if (puntos) e.preventDefault(); });
+  addEventListener("beforeunload", (e) => { if (pendiente) e.preventDefault(); });
   pintar();
 }
 
@@ -214,14 +216,15 @@ async function descargar(nombre, texto) {
       const w = await fichero.createWritable();
       await w.write(texto);
       await w.close();
-    } catch (e) { if (e?.name !== "AbortError") alert(`No se pudo guardar: ${e?.message || e}`); }
-    return;
+      return true;
+    } catch (e) { if (e?.name !== "AbortError") alert(`No se pudo guardar: ${e?.message || e}`); return false; }
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([texto], { type: "text/plain" }));
   a.download = nombre;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return true;
 }
 
 // Copia cada notificación Bluetooth antes de que la reciba el SDK. Si el SDK se vuelve a suscribir
