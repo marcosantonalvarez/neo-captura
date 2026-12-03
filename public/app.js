@@ -38,7 +38,8 @@ function descodificar(raw, llegada, alEvento) {
     tx: d[10], ty: d[11], giro: u16(d, 12) });
   else if (cmd === 0x6d) alEvento({ tipo: "error", dt: d[1] }); // imagen sin leer: también avanza el reloj
   else if (cmd === 0x6b) alEvento({ tipo: "pagina", pagina: u32(d, 9) });
-  else if (cmd === 0x84) alEvento({ tipo: "estado", tBoli: u64(d, 3), llegada }); // la respuesta de estado trae su hora
+  else if (cmd === 0x84) alEvento({ tipo: "estado", tBoli: u64(d, 3), llegada, // respuesta de estado: hora y ajustes
+    memoriaUsada: d[15], guardadoSinConexion: d[21] === 1, downSampling: d[24] === 1 });
   else if (cmd === 0x24) alEvento({ tipo: "memoria", comprimido: d[2] === 1, trazos: u16(d, 16),
     datos: Uint8Array.from(d.slice(18, 18 + (d[2] === 1 ? u16(d, 5) : u16(d, 3)))) });
 }
@@ -74,6 +75,7 @@ export function crearCaptura(alPunto = () => {}) {
   c.evento = (ev) => {
     if (ev.llegada !== undefined) c.desfase = Math.max(c.desfase, ev.tBoli - ev.llegada);
     if (ev.tipo === "memoria") c.bloques.push(ev);
+    if (ev.tipo === "estado") c.estadoBoli = ev;
     if (ev.tipo === "pagina") { c.pagina = ev.pagina; if (c.actual) c.actual.pagina = ev.pagina; }
     if (ev.tipo === "bajada") {
       c.tBoli = ev.tBoli;
@@ -242,9 +244,7 @@ function iniciar() {
     if (tipo === 1) { // autorizado: se graba desde ya; guardado sin conexión activado para escribir sin ordenador
       conectado = true;
       pluma = boli;
-      try { boli.mClientV2.ReqSetupDownSampling(false); boli.SetOfflineDataEnable(true); boli.RequestPenStatus(); } catch { /* sin cambio */ }
-      esperar((t) => t === 48, () => boli.RequestOfflineNoteList(0, 0), 8000)
-        .then((n) => { memoriaVacia = Array.isArray(n) ? n.length === 0 : null; pintar(); });
+      preparar(boli);
       aviso();
       if (!captura.grabando && !pendiente) empezar();
       else if (!captura.grabando) aviso("Hay una grabación sin guardar: guárdala o pulsa «Empezar» para una nueva.");
@@ -255,6 +255,22 @@ function iniciar() {
       conectado = false;
       aviso("Se ha perdido la conexión. Pulsa «Conectar bolígrafo» y vuelve a elegirlo en la lista.");
     }
+    pintar();
+  }
+
+  // Ajustes de uno en uno (el bolígrafo atiende una orden cada vez) y comprobación en su estado.
+  async function preparar(boli) {
+    const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (const orden of [() => boli.mClientV2.ReqSetupDownSampling(false), () => boli.SetOfflineDataEnable(true), () => boli.RequestPenStatus()]) {
+      try { orden(); } catch (e) { console.warn("Neo Captura: orden fallida", e); }
+      await pausa(500);
+    }
+    const st = captura.estadoBoli;
+    console.info("Neo Captura: estado del bolígrafo", st);
+    if (st && !st.guardadoSinConexion) aviso("El bolígrafo no ha activado el guardado sin conexión: desconéctalo y vuelve a conectarlo.");
+    const n = await esperar((t) => t === 48, () => boli.RequestOfflineNoteList(0, 0), 8000);
+    console.info("Neo Captura: libretas en la memoria", n);
+    memoriaVacia = Array.isArray(n) ? n.length === 0 : null;
     pintar();
   }
 
