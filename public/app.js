@@ -198,6 +198,7 @@ function iniciar() {
     const motivo = !conectado ? "" : captura.grabando ? "Pausa la grabación para descargar la memoria del bolígrafo."
       : memoriaVacia ? "La memoria del bolígrafo está vacía." : "";
     $("memoria").disabled = !conectado || !!motivo;
+    $("borrar").disabled = !conectado || !!motivo;
     $("motivo").textContent = motivo;
     const ps = paginas();
     $("paginas").hidden = ps.length < 2;
@@ -280,16 +281,25 @@ function iniciar() {
     notasMemoria = notas;
     verPagina(paginas()[0]);
     const n = paginas().length;
-    aviso(`Memoria descargada: ${trazos.length} trazos${n > 1 ? ` en ${n} páginas` : ""}.`);
+    aviso(`Memoria descargada: ${trazos.length} trazos${n > 1 ? ` en ${n} páginas` : ""}. Guárdala y después podrás borrarla del bolígrafo.`);
   };
   $("anterior").onclick = () => pasarPagina(-1);
   $("siguiente").onclick = () => pasarPagina(1);
   $("svc").onclick = async () => {
     if (!(await descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase)))) return;
     pendiente = false;
-    // Tras guardar una descarga de la memoria, se ofrece borrarla del bolígrafo (por libreta: sección y propietario).
-    if (!notasMemoria?.length || !sello.endsWith("_memoria") || !conectado || !confirm("Guardado. ¿Borrar la memoria del bolígrafo?")) return;
-    const grupos = Map.groupBy(notasMemoria, (n) => `${n.Section}.${n.Owner}`);
+    // Tras guardar una descarga de la memoria, se ofrece borrarla del bolígrafo.
+    if (notasMemoria?.length && sello.endsWith("_memoria") && conectado && confirm("Guardado. ¿Borrar la memoria del bolígrafo?")) borrarMemoria();
+  };
+  $("borrar").onclick = () => {
+    const sinGuardar = sello.endsWith("_memoria") && pendiente;
+    if (confirm(sinGuardar ? "Lo descargado de la memoria no está guardado. ¿Borrar la memoria del bolígrafo igualmente?"
+      : "¿Borrar la memoria del bolígrafo? Lo que no hayas descargado y guardado se perderá.")) borrarMemoria();
+  };
+  // Borra lo guardado sin conexión, por libreta (sección y propietario).
+  async function borrarMemoria() {
+    const notas = await esperar((t) => t === 48, () => pluma.RequestOfflineNoteList(0, 0), 8000);
+    const grupos = Map.groupBy(Array.isArray(notas) ? notas : [], (n) => `${n.Section}.${n.Owner}`);
     for (const ns of grupos.values()) {
       await esperar((t) => t === 165, () => pluma.RequestOfflineDelete(ns[0].Section, ns[0].Owner, ns.map((n) => n.Note)), 8000);
     }
@@ -297,7 +307,7 @@ function iniciar() {
     memoriaVacia = true;
     aviso("Memoria del bolígrafo borrada.");
     pintar();
-  };
+  }
   $("csv").onclick = () => descargar(`neo_${sello}.csv`, generarCsv(captura.trazos, captura.desfase));
   $("json").onclick = () => descargar(`neo_${sello}.json`, generarJson(captura.trazos, captura.desfase, `neo_${sello}.svc`));
 
