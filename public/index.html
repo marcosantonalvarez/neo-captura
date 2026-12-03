@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Neo Captura</title>
+<meta name="description" content="Captura de escritura con el Neo smartpen M1+ en Chrome. Guarda cada tarea en el ordenador en .svc y CSV.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+<header class="cabecera">
+  <div class="marca">Neo Captura <span class="sub">Neo smartpen M1+</span></div>
+  <div class="chip"><span id="luz" class="luz"></span><b id="estadoTexto">Sin conectar</b></div>
+  <div class="chip" id="infoBoli"></div>
+  <div class="chip" id="infoReloj"></div>
+</header>
+
+<div id="avisoNavegador" class="banda grave" hidden></div>
+
+<main class="rejilla">
+  <aside class="lateral">
+    <section class="panel">
+      <h2>Bolígrafo</h2>
+      <div class="botones">
+        <button id="btnConectar" class="primario">Conectar bolígrafo</button>
+        <button id="btnDesconectar" class="secundario" hidden>Desconectar</button>
+      </div>
+      <p class="ayuda">Quita la tapa del bolígrafo y activa el Bluetooth del ordenador. Si se desconecta, pulsa otra vez «Conectar bolígrafo» y vuelve a elegirlo en la lista: el M1+ cambia de dirección Bluetooth al reconectar.</p>
+      <button id="btnMemoria" class="secundario ancho" disabled>Descargar memoria del bolígrafo</button>
+      <div id="progresoMemoria" class="progreso" hidden><div></div></div>
+    </section>
+
+    <section class="panel">
+      <h2>Sesión</h2>
+      <label class="campo">Código de participante
+        <input id="participante" type="text" placeholder="P01" maxlength="24" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="ayuda">Solo un código, nunca el nombre. Letras, números, - o _.</p>
+      <div class="carpeta">
+        <button id="btnCarpeta" class="secundario">Elegir carpeta</button>
+        <span id="carpetaTexto" class="ayuda">Sin carpeta</span>
+      </div>
+      <p class="ayuda" id="carpetaAyuda">Cada participante tiene su subcarpeta. Los datos solo se guardan en este ordenador.</p>
+    </section>
+
+    <section class="panel">
+      <div class="titulo-fila">
+        <h2>Tareas</h2>
+        <button id="btnEditarTareas" class="enlace">Editar</button>
+      </div>
+      <ol id="listaTareas" class="tareas"></ol>
+      <div id="edicionTareas" hidden>
+        <form id="formNuevaTarea" class="nueva">
+          <input id="nuevaTarea" type="text" placeholder="Nueva tarea" maxlength="40" autocomplete="off">
+          <button class="secundario" type="submit">Añadir</button>
+        </form>
+        <p class="ayuda">Página Ncode: escribe en la hoja de esa tarea y pulsa «Usar la actual», o escríbela como sección.propietario.libreta.página.</p>
+        <button id="btnTareasPorDefecto" class="enlace" type="button">Volver a las tareas por defecto</button>
+      </div>
+      <label class="casilla"><input id="autoPagina" type="checkbox"> Cambiar de tarea sola según la página Ncode</label>
+    </section>
+
+    <details class="panel" id="ajustes">
+      <summary>Ajustes</summary>
+      <label class="campo">Unidades del .svc por mm
+        <input id="unidadesMm" type="number" min="1" max="10000" step="1" value="200">
+      </label>
+      <p class="ayuda">200 es lo que supone SVC ANALYTICS (65.024 unidades en 325,1 mm).</p>
+      <label class="campo">Alto de la hoja (mm), para que la Y crezca hacia arriba
+        <input id="altoHoja" type="number" min="10" max="2000" step="1" value="297">
+      </label>
+      <p class="ayuda">y = alto − distancia al borde superior. 297 = A4 en vertical.</p>
+      <label class="casilla"><input id="hover" type="checkbox"> Puntos en el aire (hover)</label>
+      <p class="ayuda">Viene apagado. Con él, el bolígrafo manda puntos sueltos cerca del papel a ritmo irregular.</p>
+    </details>
+
+    <details class="panel" id="prueba">
+      <summary>Modo de prueba (sin bolígrafo)</summary>
+      <p class="ayuda">Reproduce una grabación (<code>paquetes_crudos.ndjson</code> o la carpeta <code>crudo</code> de una tarea) como si llegara del bolígrafo.</p>
+      <div class="botones">
+        <label class="boton secundario" for="ficheroGrabacion">Cargar grabación</label>
+        <input id="ficheroGrabacion" type="file" accept=".ndjson,.json,.txt,application/x-ndjson" hidden>
+        <button id="btnEjemplo" class="secundario">Usar el ejemplo</button>
+      </div>
+      <p class="ayuda" id="grabacionTexto">Ninguna grabación cargada.</p>
+      <div class="botones">
+        <select id="velocidad" aria-label="Velocidad">
+          <option value="1">1×</option>
+          <option value="5">5×</option>
+          <option value="20">20×</option>
+          <option value="100">100×</option>
+        </select>
+        <button id="btnReproducir" class="secundario" disabled>Reproducir</button>
+        <button id="btnParar" class="secundario" disabled>Parar</button>
+      </div>
+      <div id="progresoReproduccion" class="progreso" hidden><div></div></div>
+    </details>
+  </aside>
+
+  <section class="principal">
+    <div id="aviso" class="banda" hidden><span id="avisoTexto"></span><button id="avisoCerrar" class="cerrar" aria-label="Cerrar">×</button></div>
+
+    <div class="panel barra">
+      <div class="barra-tarea">
+        <div class="et">Tarea</div>
+        <div id="tareaNombre" class="tarea-nombre">—</div>
+        <div id="tareaEstado" class="ayuda"></div>
+      </div>
+      <div id="crono" class="crono"></div>
+      <div class="botones">
+        <button id="btnEmpezar" class="primario">Empezar tarea</button>
+        <button id="btnTerminar" class="peligro" disabled>Terminar tarea</button>
+      </div>
+    </div>
+    <div id="fueraTarea" class="banda suave" hidden>Se está escribiendo sin ninguna tarea en curso: eso no se guarda. Pulsa «Empezar tarea».</div>
+
+    <div class="medidas">
+      <div class="medida"><div class="et">Puntos por segundo</div><div class="va" id="mPps">—</div><div class="de" id="mPpsDe"></div></div>
+      <div class="medida"><div class="et">Presión (bruta)</div><div class="va" id="mPresion">—</div><div class="barra-presion"><div id="mPresionBarra"></div></div></div>
+      <div class="medida"><div class="et">Velocidad</div><div class="va" id="mVel">—</div><div class="de" id="mVelDe"></div></div>
+      <div class="medida"><div class="et">Tiempo apoyado</div><div class="va" id="mApoyado">—</div><div class="de">bajada → subida</div></div>
+      <div class="medida"><div class="et">Tiempo levantado</div><div class="va" id="mLevantado">—</div><div class="de">entre trazos</div></div>
+      <div class="medida"><div class="et">Trazos</div><div class="va" id="mTrazos">—</div><div class="de" id="mPuntos"></div></div>
+      <div class="medida"><div class="et">Página Ncode</div><div class="va pequena" id="mPagina">—</div><div class="de" id="mPaginaDe"></div></div>
+      <div class="medida"><div class="et">Imágenes sin leer</div><div class="va" id="mImagenes">—</div><div class="de" id="mImagenesDe"></div></div>
+    </div>
+
+    <div class="panel lienzo-caja">
+      <canvas id="lienzo" aria-label="Trazos de la página actual"></canvas>
+      <div id="lienzoPie" class="ayuda"></div>
+    </div>
+
+    <div class="panel">
+      <div class="titulo-fila">
+        <h2>Guardado</h2>
+        <button id="btnZip" class="secundario" disabled>Descargar todo (ZIP)</button>
+      </div>
+      <ul id="listaGuardado" class="guardado"><li class="ayuda">Todavía no se ha guardado ninguna tarea.</li></ul>
+    </div>
+  </section>
+</main>
+
+<footer class="pie">Dudas: <a href="mailto:info@weshearn.com">info@weshearn.com</a></footer>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

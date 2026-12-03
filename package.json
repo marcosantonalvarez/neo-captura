@@ -1,0 +1,10 @@
+{
+  "name": "neo-captura",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Captura de escritura con el Neo smartpen M1+ en Chrome (Web Bluetooth), con exportación .svc",
+  "scripts": {
+    "test": "TZ=Europe/Madrid node --test pruebas/*.test.mjs"
+  }
+}
