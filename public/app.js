@@ -124,7 +124,7 @@ function iniciar() {
   const captura = crearCaptura((q, primero) => {
     const p = { x: q.x * MM_POR_NCODE * escala, y: q.y * MM_POR_NCODE * escala };
     if (!primero && previo) {
-      ctx.lineWidth = 0.6 + q.p / 400;
+      ctx.lineWidth = (0.25 + q.p / 1000) * escala;
       ctx.beginPath(); ctx.moveTo(previo.x, previo.y); ctx.lineTo(p.x, p.y); ctx.stroke();
     }
     previo = p;
