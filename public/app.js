@@ -37,10 +37,11 @@ function descodificar(raw, llegada, alEvento) {
   else if (cmd === 0x6c) alEvento({ tipo: "punto", dt: d[1], p: u16(d, 2), x: (u16(d, 4) * 100 + d[8]) / 100, y: (u16(d, 6) * 100 + d[9]) / 100,
     tx: d[10], ty: d[11], giro: u16(d, 12) });
   else if (cmd === 0x6d) alEvento({ tipo: "error", dt: d[1] }); // imagen sin leer: también avanza el reloj
-  else if (cmd === 0x6b) alEvento({ tipo: "pagina", pagina: u32(d, 9) });
+  else if (cmd === 0x6b) alEvento({ tipo: "pagina", pagina: `${d[4]}.${d[1] | (d[2] << 8) | (d[3] << 16)}.${u32(d, 5)}.${u32(d, 9)}` });
   else if (cmd === 0x84) alEvento({ tipo: "estado", tBoli: u64(d, 3), llegada, // respuesta de estado: hora y ajustes
     memoriaUsada: d[15], guardadoSinConexion: d[21] === 1, downSampling: d[24] === 1 });
   else if (cmd === 0x24) alEvento({ tipo: "memoria", comprimido: d[2] === 1, trazos: u16(d, 16),
+    libreta: `${d[11]}.${d[8] | (d[9] << 8) | (d[10] << 16)}.${u32(d, 12)}`,
     datos: Uint8Array.from(d.slice(18, 18 + (d[2] === 1 ? u16(d, 5) : u16(d, 3)))) });
 }
 
@@ -52,7 +53,7 @@ export async function leerMemoria(bloques) {
       new Blob([b.datos]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
     let i = 0;
     for (let s = 0; s < b.trazos && i + 27 <= d.length; s++) {
-      const tr = { pagina: u32(d, i), tBajada: u64(d, i + 4), tSubida: u64(d, i + 12), puntos: [] };
+      const tr = { pagina: `${b.libreta}.${u32(d, i)}`, tBajada: u64(d, i + 4), tSubida: u64(d, i + 12), puntos: [] };
       const n = u16(d, i + 25);
       let t = tr.tBajada;
       i += 27;
@@ -136,6 +137,8 @@ export function generarJson(trazos, desfase, fichero) {
     aplicacion: "Neo Captura 1.0", fichero, guardado: new Date().toISOString(),
     trazos: trazos.filter((tr) => tr.puntos.length).length,
     puntos: trazos.reduce((n, tr) => n + tr.puntos.length, 0),
+    paginas: Object.values(Object.groupBy(trazos.filter((tr) => tr.puntos.length), (tr) => tr.pagina ?? "?"))
+      .map((ts) => ({ id: ts[0].pagina, trazos: ts.length, puntos: ts.reduce((n, tr) => n + tr.puntos.length, 0) })),
     desfase_reloj_boligrafo_ms: Number.isFinite(desfase) ? Math.round(desfase) : null,
     svc: { unidades_por_mm: UNIDADES_POR_MM, mm_por_unidad_ncode: MM_POR_NCODE, hoja_mm: [ANCHO_HOJA_MM, ALTO_HOJA_MM],
       t: "ms desde las 00:00 locales, hora del ordenador", y: "crece hacia arriba", presion: "valor bruto (máximo 852)",
@@ -204,7 +207,7 @@ function iniciar() {
     $("motivo").textContent = motivo;
     const ps = paginas();
     $("paginas").hidden = ps.length < 2;
-    $("pagina").textContent = `Página ${vista ?? "?"} · ${ps.indexOf(vista) + 1} de ${ps.length}`;
+    $("pagina").textContent = `Página ${String(vista ?? "?").split(".").pop()} · ${ps.indexOf(vista) + 1} de ${ps.length}`;
   }
 
   function empezar() {

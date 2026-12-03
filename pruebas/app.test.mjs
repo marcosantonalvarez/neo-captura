@@ -88,9 +88,10 @@ test("memoria sin conexión: bloque comprimido", async () => {
   const leidos = await leerMemoria(c.bloques);
   assert.equal(leidos.length, 2);
   assert.deepEqual(leidos[0].puntos.map((q) => [q.p, q.x, q.y, q.t - trazos[0][0]]), [[300, 20.46, 58.6, 0], [400, 20.5, 58.7, 12], [420, 20.6, 58.8, 23]]);
-  assert.equal(leidos[1].pagina, 22);
+  assert.equal(leidos[1].pagina, "3.27.551.22");
   assert.equal(leidos[0].tSubida - leidos[0].tBajada, 43);
   const svc = generarSvc(leidos, 0).trimEnd().split("\n");
   assert.equal(Number(svc[0]), 5 + 2);
-  assert.equal(generarCsv(leidos, 0).trimEnd().split("\n")[1].split(",")[1], "22");
+  assert.equal(generarCsv(leidos, 0).trimEnd().split("\n")[1].split(",")[1], "3.27.551.22");
+  assert.deepEqual(JSON.parse(generarJson(leidos, 0, "m.svc")).paginas, [{ id: "3.27.551.22", trazos: 2, puntos: 5 }]);
 });
