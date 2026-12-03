@@ -5,7 +5,8 @@
 
 export const UNIDADES_POR_MM = 200;               // las que supone SVC ANALYTICS por defecto
 export const MM_POR_NCODE = (8 * 7 / 600) * 25.4; // 2,370667 mm por unidad Ncode (constante del SDK)
-export const ALTO_HOJA_MM = 297;                  // A4 vertical: la Y del .svc crece hacia arriba
+export const ANCHO_HOJA_MM = 216.0;               // página del patrón Ncode de las libretas (PDF de NeoLAB,
+export const ALTO_HOJA_MM = 280.0;                // 612,28 × 793,70 pt); la Y del .svc crece hacia arriba
 const FILTROS = [{ services: [0x19f1] }, { services: ["4f99f138-9d53-5bfa-9e50-b147491afe68"] }];
 
 // ---------- Protocolo del bolígrafo ----------
@@ -105,7 +106,7 @@ export function generarJson(trazos, desfase, fichero) {
     trazos: trazos.filter((tr) => tr.puntos.length).length,
     puntos: trazos.reduce((n, tr) => n + tr.puntos.length, 0),
     desfase_reloj_boligrafo_ms: Number.isFinite(desfase) ? Math.round(desfase) : null,
-    svc: { unidades_por_mm: UNIDADES_POR_MM, mm_por_unidad_ncode: MM_POR_NCODE, alto_hoja_mm: ALTO_HOJA_MM,
+    svc: { unidades_por_mm: UNIDADES_POR_MM, mm_por_unidad_ncode: MM_POR_NCODE, hoja_mm: [ANCHO_HOJA_MM, ALTO_HOJA_MM],
       t: "ms desde las 00:00 locales, hora del ordenador", y: "crece hacia arriba", presion: "valor bruto (máximo 852)",
       azimut_altitud: "0 (el bolígrafo no los da en grados)", estado_0: "una fila al levantar y otra antes de apoyar" },
   }, null, 2) + "\n";
@@ -117,7 +118,7 @@ if (typeof document !== "undefined") iniciar();
 function iniciar() {
   const $ = (id) => document.getElementById(id);
   const ctx = $("lienzo").getContext("2d");
-  const escala = $("lienzo").width / 210; // px por mm de una hoja A4
+  const escala = $("lienzo").width / ANCHO_HOJA_MM; // px por mm de la página
   const aviso = (texto = "") => { $("aviso").textContent = texto; };
   let sdk = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "";
 

@@ -12,15 +12,11 @@
   h1 { font-size: 18px; margin: 0; letter-spacing: -0.01em; }
   header .dudas { font-size: 14px; color: #666; }
   main { display: flex; flex-direction: column; align-items: center; padding: 18px 16px 24px; gap: 12px; }
-  .cabeza { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  .estado { font-size: 20px; font-weight: 600; padding: 10px 22px; border-radius: 999px; background: #e7e7e4; color: #555; }
-  .estado::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #aaa; margin-right: 10px; vertical-align: 1px; }
-  .estado.conectado { background: #e3f3e7; color: #1e6b34; }
-  .estado.conectado::before { background: #2e9e4f; }
-  .estado.grabando { background: #fbe6e6; color: #a4262c; }
-  .estado.grabando::before { background: #d93838; animation: latido 1.2s infinite; }
-  @keyframes latido { 50% { opacity: 0.3; } }
-  #puntos { font-size: 15px; color: #666; min-height: 20px; }
+  .estado { font-size: 20px; font-weight: 600; color: #777; }
+  .estado.conectado { color: #1e7a3c; }
+  .estado.grabando { color: #b3262c; }
+  .hoja { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  #puntos { font-size: 14px; color: #666; min-height: 18px; }
   .barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; }
   button { padding: 10px 18px; font-size: 15px; border: 1px solid #1c1c1c; border-radius: 8px; background: #1c1c1c; color: #fff; cursor: pointer; }
   button.suave { background: #fff; color: #1c1c1c; }
@@ -28,7 +24,7 @@
   .separador { width: 1px; height: 26px; background: #d6d6d2; margin: 0 4px; }
   #aviso { font-size: 14px; color: #a4262c; min-height: 18px; text-align: center; max-width: 640px; }
   canvas { background: #fff; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 6px 24px rgba(0,0,0,0.06);
-    height: min(calc(100vh - 270px), calc((100vw - 32px) * 297 / 210)); min-height: 420px; width: auto; }
+    height: min(calc(100vh - 270px), calc((100vw - 32px) * 280 / 216)); min-height: 420px; width: auto; }
 </style>
 </head>
 <body>
@@ -37,10 +33,7 @@
   <span class="dudas">Dudas: info@weshearn.com</span>
 </header>
 <main>
-  <div class="cabeza">
-    <span id="estado" class="estado">Sin conectar</span>
-    <span id="puntos"></span>
-  </div>
+  <span id="estado" class="estado">Sin conectar</span>
   <div class="barra">
     <button id="conectar">Conectar bolígrafo</button>
     <button id="alternar" class="suave" disabled>Empezar</button>
@@ -50,7 +43,10 @@
     <button id="json" class="suave" disabled>.json</button>
   </div>
   <div id="aviso"></div>
-  <canvas id="lienzo" width="840" height="1188"></canvas>
+  <div class="hoja">
+    <div id="puntos"></div>
+    <canvas id="lienzo" width="864" height="1120"></canvas>
+  </div>
 </main>
 <script type="module" src="app.js"></script>
 </body>
