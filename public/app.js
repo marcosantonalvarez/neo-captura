@@ -232,6 +232,10 @@ function iniciar() {
       probada = false;
       sdk.PenHelper.dotCallback = () => {};
       sdk.PenHelper.messageCallback = (_mac, tipo, args) => mensaje(tipo, dispositivo, args);
+      // Al reconectar, el SDK puede conservar la conexión anterior y responder «ya conectado» sin hacer nada.
+      if (dispositivo.gatt?.connected) { dispositivo.gatt.disconnect(); await new Promise((r) => setTimeout(r, 500)); }
+      sdk.PenHelper.pens = sdk.PenHelper.pens.filter((p) => p.device !== dispositivo && p.device?.gatt?.connected);
+      sdk.PenHelper.connectingQueue = [];
       sdk.PenHelper.connectDevice(dispositivo);
     } catch (e) {
       if (e?.name !== "NotFoundError") aviso(`No se pudo conectar: ${e?.message || e}`);
