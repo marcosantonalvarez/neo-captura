@@ -84,7 +84,7 @@ export function crearCaptura(alPunto = () => {}) {
       if (ev.tipo === "punto" && c.actual) {
         const q = { x: ev.x, y: ev.y, p: ev.p, t: c.tBoli, tx: ev.tx, ty: ev.ty, giro: ev.giro };
         c.actual.puntos.push(q);
-        alPunto(q, c.actual.puntos.length === 1);
+        alPunto(q, c.actual.puntos.length === 1, c.actual);
       }
     } else if (ev.tipo === "subida" && c.actual) {
       c.actual.tSubida = ev.tBoli;
@@ -149,6 +149,7 @@ function iniciar() {
   const escala = $("lienzo").width / ANCHO_HOJA_MM; // px por mm de la página
   const aviso = (texto = "") => { $("aviso").textContent = texto; };
   let sdk = null, pluma = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "", pendiente = false;
+  let vista = null, notasMemoria = null; // página que muestra el visor; libretas descargadas de la memoria
   const nuevoSello = (d = new Date(), z = (n) => String(n).padStart(2, "0")) => // hora local en el nombre del fichero
     `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
 
@@ -160,10 +161,20 @@ function iniciar() {
     }
     previo = p;
   };
-  const captura = crearCaptura((q, primero) => {
-    dibujar(q, primero);
-    if (captura.grabando) { puntos++; pendiente = true; pintar(); }
+  const captura = crearCaptura((q, primero, tr) => {
+    if (captura.grabando) { puntos++; pendiente = true; }
+    if (captura.grabando && tr.pagina !== vista) verPagina(tr.pagina); // al cambiar de página, el visor la sigue
+    else dibujar(q, primero);
+    if (captura.grabando) pintar();
   });
+  const paginas = () => [...new Set(captura.trazos.filter((tr) => tr.puntos.length).map((tr) => tr.pagina))];
+  function verPagina(p) {
+    vista = p;
+    ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
+    for (const tr of captura.trazos) if (tr.pagina === p) tr.puntos.forEach((q, i) => dibujar(q, i === 0));
+    pintar();
+  }
+  const pasarPagina = (paso) => { const ps = paginas(); verPagina(ps[(ps.indexOf(vista) + paso + ps.length) % ps.length]); };
   let espera = null; // mensaje del SDK que se está esperando
   const esperar = (pred, accion, ms) => new Promise((ok) => {
     const t = setTimeout(() => { espera = null; ok(null); }, ms);
@@ -185,6 +196,9 @@ function iniciar() {
     $("alternar").disabled = !conectado && !captura.grabando;
     for (const id of ["svc", "csv", "json"]) $(id).disabled = !puntos;
     $("memoria").disabled = !conectado || captura.grabando;
+    const ps = paginas();
+    $("paginas").hidden = ps.length < 2;
+    $("pagina").textContent = `Página ${vista ?? "?"} · ${ps.indexOf(vista) + 1} de ${ps.length}`;
   }
 
   function empezar() {
@@ -194,6 +208,7 @@ function iniciar() {
     captura.grabando = true;
     puntos = 0;
     sello = nuevoSello();
+    vista = null;
     ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
     aviso();
     pintar();
@@ -257,13 +272,25 @@ function iniciar() {
     puntos = trazos.reduce((n, tr) => n + tr.puntos.length, 0);
     pendiente = true;
     sello = `${nuevoSello()}_memoria`;
-    ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
-    for (const tr of trazos) tr.puntos.forEach((q, i) => dibujar(q, i === 0));
-    const paginas = new Set(trazos.map((tr) => tr.pagina)).size;
-    aviso(`Memoria descargada: ${trazos.length} trazos${paginas > 1 ? ` de ${paginas} páginas (el .csv indica la página de cada uno)` : ""}.`);
-    pintar();
+    notasMemoria = notas;
+    verPagina(paginas()[0]);
+    const n = paginas().length;
+    aviso(`Memoria descargada: ${trazos.length} trazos${n > 1 ? ` en ${n} páginas` : ""}.`);
   };
-  $("svc").onclick = async () => { if (await descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase))) pendiente = false; };
+  $("anterior").onclick = () => pasarPagina(-1);
+  $("siguiente").onclick = () => pasarPagina(1);
+  $("svc").onclick = async () => {
+    if (!(await descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase)))) return;
+    pendiente = false;
+    // Tras guardar una descarga de la memoria, se ofrece borrarla del bolígrafo (por libreta: sección y propietario).
+    if (!notasMemoria?.length || !sello.endsWith("_memoria") || !conectado || !confirm("Guardado. ¿Borrar la memoria del bolígrafo?")) return;
+    const grupos = Map.groupBy(notasMemoria, (n) => `${n.Section}.${n.Owner}`);
+    for (const ns of grupos.values()) {
+      await esperar((t) => t === 165, () => pluma.RequestOfflineDelete(ns[0].Section, ns[0].Owner, ns.map((n) => n.Note)), 8000);
+    }
+    notasMemoria = null;
+    aviso("Memoria del bolígrafo borrada.");
+  };
   $("csv").onclick = () => descargar(`neo_${sello}.csv`, generarCsv(captura.trazos, captura.desfase));
   $("json").onclick = () => descargar(`neo_${sello}.json`, generarJson(captura.trazos, captura.desfase, `neo_${sello}.svc`));
 
