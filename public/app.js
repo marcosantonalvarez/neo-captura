@@ -149,7 +149,7 @@ function iniciar() {
   const escala = $("lienzo").width / ANCHO_HOJA_MM; // px por mm de la página
   const aviso = (texto = "") => { $("aviso").textContent = texto; };
   let sdk = null, pluma = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "", pendiente = false;
-  let vista = null, notasMemoria = null; // página que muestra el visor; libretas descargadas de la memoria
+  let vista = null, notasMemoria = null, memoriaVacia = null; // página del visor; libretas descargadas; estado de la memoria
   const nuevoSello = (d = new Date(), z = (n) => String(n).padStart(2, "0")) => // hora local en el nombre del fichero
     `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
 
@@ -195,7 +195,10 @@ function iniciar() {
     $("alternar").textContent = captura.grabando ? "Parar" : "Empezar";
     $("alternar").disabled = !conectado && !captura.grabando;
     for (const id of ["svc", "csv", "json"]) $(id).disabled = !puntos;
-    $("memoria").disabled = !conectado || captura.grabando;
+    const motivo = !conectado ? "" : captura.grabando ? "Pausa la grabación para descargar la memoria del bolígrafo."
+      : memoriaVacia ? "La memoria del bolígrafo está vacía." : "";
+    $("memoria").disabled = !conectado || !!motivo;
+    $("motivo").textContent = motivo;
     const ps = paginas();
     $("paginas").hidden = ps.length < 2;
     $("pagina").textContent = `Página ${vista ?? "?"} · ${ps.indexOf(vista) + 1} de ${ps.length}`;
@@ -239,6 +242,8 @@ function iniciar() {
       conectado = true;
       pluma = boli;
       try { boli.mClientV2.ReqSetupDownSampling(false); boli.SetOfflineDataEnable(true); boli.RequestPenStatus(); } catch { /* sin cambio */ }
+      esperar((t) => t === 48, () => boli.RequestOfflineNoteList(0, 0), 8000)
+        .then((n) => { memoriaVacia = Array.isArray(n) ? n.length === 0 : null; pintar(); });
       aviso();
       if (!captura.grabando && !pendiente) empezar();
       else if (!captura.grabando) aviso("Hay una grabación sin guardar: guárdala o pulsa «Empezar» para una nueva.");
@@ -267,7 +272,7 @@ function iniciar() {
     }
     await new Promise((r) => setTimeout(r, 1500)); // el último bloque puede llegar después del 100 %
     const trazos = await leerMemoria(captura.bloques);
-    if (!trazos.length) return aviso("La memoria del bolígrafo está vacía.");
+    if (!trazos.length) { memoriaVacia = true; pintar(); return aviso("La memoria del bolígrafo está vacía."); }
     Object.assign(captura, { trazos, grabando: false });
     puntos = trazos.reduce((n, tr) => n + tr.puntos.length, 0);
     pendiente = true;
@@ -289,7 +294,9 @@ function iniciar() {
       await esperar((t) => t === 165, () => pluma.RequestOfflineDelete(ns[0].Section, ns[0].Owner, ns.map((n) => n.Note)), 8000);
     }
     notasMemoria = null;
+    memoriaVacia = true;
     aviso("Memoria del bolígrafo borrada.");
+    pintar();
   };
   $("csv").onclick = () => descargar(`neo_${sello}.csv`, generarCsv(captura.trazos, captura.desfase));
   $("json").onclick = () => descargar(`neo_${sello}.json`, generarJson(captura.trazos, captura.desfase, `neo_${sello}.svc`));
