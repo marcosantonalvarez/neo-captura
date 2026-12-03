@@ -11,6 +11,7 @@
   header { display: flex; justify-content: space-between; align-items: center; padding: 12px 24px; background: #fff; border-bottom: 1px solid #e4e4e0; }
   h1 { font-size: 18px; margin: 0; letter-spacing: -0.01em; }
   header .dudas { font-size: 14px; color: #666; }
+  header .dudas a { color: #1c1c1c; }
   main { display: flex; flex-direction: column; align-items: center; padding: 18px 16px 24px; gap: 12px; }
   .estado { font-size: 20px; font-weight: 600; color: #777; }
   .estado.conectado { color: #1e7a3c; }
@@ -30,13 +31,14 @@
 <body>
 <header>
   <h1>Neo Captura</h1>
-  <span class="dudas">Dudas: info@weshearn.com</span>
+  <span class="dudas"><a href="formato_datos.pdf" target="_blank">Formato de los datos</a> · Dudas: info@weshearn.com</span>
 </header>
 <main>
   <span id="estado" class="estado">Sin conectar</span>
   <div class="barra">
     <button id="conectar">Conectar bolígrafo</button>
     <button id="alternar" class="suave" disabled>Empezar</button>
+    <button id="memoria" class="suave" disabled>Descargar memoria</button>
     <span class="separador"></span>
     <button id="svc" class="suave" disabled>Guardar .svc</button>
     <button id="csv" class="suave" disabled>.csv</button>

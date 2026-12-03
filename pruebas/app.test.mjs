@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { crearLector, crearCaptura, generarSvc, generarCsv, generarJson } from "../public/app.js";
+import { crearLector, crearCaptura, generarSvc, generarCsv, generarJson, leerMemoria } from "../public/app.js";
 import { leerSvc, tiempoSvcAnalytics } from "./lector_svc.mjs";
 
 const MEDICION = `${process.env.HOME}/Shearn/boli_investigacion/medicion`;
@@ -63,3 +63,34 @@ for (const caso of CASOS) {
     assert.equal(meta.trazos, trazos.length);
   });
 }
+
+// Memoria sin conexión: bloque sintético con el formato que lee el SDK (ParseSDK2OfflinePenData), comprimido con
+// zlib y enviado en una trama 0x24 con escape, como lo manda el bolígrafo.
+test("memoria sin conexión: bloque comprimido", async () => {
+  const { deflateSync } = await import("node:zlib");
+  const le = (n, bytes) => Array.from({ length: bytes }, (_, k) => Number((BigInt(n) >> BigInt(8 * k)) & 0xffn));
+  const trazos = [[1796315000000, [[0, 300, 20.46, 58.6], [12, 400, 20.5, 58.7], [11, 420, 20.6, 58.8]]],
+    [1796315001000, [[0, 250, 30.01, 60.99], [12, 260, 30.2, 61]]]];
+  let carga = [];
+  for (const [bajada, puntos] of trazos) {
+    const subida = bajada + puntos.reduce((s, q) => s + q[0], 0) + 20;
+    carga.push(...le(22, 4), ...le(bajada, 8), ...le(subida, 8), 0, ...le(0, 4), ...le(puntos.length, 2));
+    for (const [dt, p, x, y] of puntos) {
+      carga.push(dt, ...le(p, 2), ...le(Math.floor(x), 2), ...le(Math.floor(y), 2), Math.round((x % 1) * 100), Math.round((y % 1) * 100), 50, 120, ...le(143, 2), 0, 0, 0);
+    }
+  }
+  const z = [...deflateSync(Uint8Array.from(carga))];
+  const datos = [...le(1, 2), 1, ...le(carga.length, 2), ...le(z.length, 2), 2, ...le(27, 3), 3, ...le(551, 4), ...le(trazos.length, 2), ...z];
+  const cuerpo = [0x24, ...le(datos.length, 2), ...datos];
+  const trama = [0xc0, ...cuerpo.flatMap((b) => (b === 0xc0 || b === 0xc1 || b === 0x7d ? [0x7d, b ^ 0x20] : [b])), 0xc1];
+  const c = crearCaptura();
+  crearLector(c.evento)(Uint8Array.from(trama), 0);
+  const leidos = await leerMemoria(c.bloques);
+  assert.equal(leidos.length, 2);
+  assert.deepEqual(leidos[0].puntos.map((q) => [q.p, q.x, q.y, q.t - trazos[0][0]]), [[300, 20.46, 58.6, 0], [400, 20.5, 58.7, 12], [420, 20.6, 58.8, 23]]);
+  assert.equal(leidos[1].pagina, 22);
+  assert.equal(leidos[0].tSubida - leidos[0].tBajada, 43);
+  const svc = generarSvc(leidos, 0).trimEnd().split("\n");
+  assert.equal(Number(svc[0]), 5 + 2);
+  assert.equal(generarCsv(leidos, 0).trimEnd().split("\n")[1].split(",")[1], "22");
+});

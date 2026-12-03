@@ -37,18 +37,47 @@ function descodificar(raw, llegada, alEvento) {
   else if (cmd === 0x6c) alEvento({ tipo: "punto", dt: d[1], p: u16(d, 2), x: (u16(d, 4) * 100 + d[8]) / 100, y: (u16(d, 6) * 100 + d[9]) / 100,
     tx: d[10], ty: d[11], giro: u16(d, 12) });
   else if (cmd === 0x6d) alEvento({ tipo: "error", dt: d[1] }); // imagen sin leer: también avanza el reloj
+  else if (cmd === 0x6b) alEvento({ tipo: "pagina", pagina: u32(d, 9) });
+  else if (cmd === 0x84) alEvento({ tipo: "estado", tBoli: u64(d, 3), llegada }); // la respuesta de estado trae su hora
+  else if (cmd === 0x24) alEvento({ tipo: "memoria", comprimido: d[2] === 1, trazos: u16(d, 16),
+    datos: Uint8Array.from(d.slice(18, 18 + (d[2] === 1 ? u16(d, 5) : u16(d, 3)))) });
+}
+
+// Memoria sin conexión: bloques (zlib) con trazos completos: página, bajada, subida y puntos con su incremento.
+export async function leerMemoria(bloques) {
+  const trazos = [];
+  for (const b of bloques) {
+    const d = !b.comprimido ? b.datos : new Uint8Array(await new Response(
+      new Blob([b.datos]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+    let i = 0;
+    for (let s = 0; s < b.trazos && i + 27 <= d.length; s++) {
+      const tr = { pagina: u32(d, i), tBajada: u64(d, i + 4), tSubida: u64(d, i + 12), puntos: [] };
+      const n = u16(d, i + 25);
+      let t = tr.tBajada;
+      i += 27;
+      for (let j = 0; j < n && i + 16 <= d.length; j++, i += 16) {
+        t += d[i];
+        tr.puntos.push({ x: (u16(d, i + 3) * 100 + d[i + 7]) / 100, y: (u16(d, i + 5) * 100 + d[i + 8]) / 100,
+          p: u16(d, i + 1), t, tx: d[i + 9], ty: d[i + 10], giro: u16(d, i + 11) });
+      }
+      trazos.push(tr);
+    }
+  }
+  return trazos.sort((a, b) => a.tBajada - b.tBajada);
 }
 
 // ---------- Captura ----------
 // Hora de cada punto = hora de bajada + incrementos. El desfase del reloj del bolígrafo respecto al
 // ordenador es el máximo de (hora del bolígrafo − llegada) en bajadas y subidas.
 export function crearCaptura(alPunto = () => {}) {
-  const c = { trazos: [], grabando: false, desfase: -Infinity, actual: null, tBoli: null };
+  const c = { trazos: [], grabando: false, desfase: -Infinity, actual: null, tBoli: null, pagina: null, bloques: [] };
   c.evento = (ev) => {
-    if (ev.tipo === "bajada" || ev.tipo === "subida") c.desfase = Math.max(c.desfase, ev.tBoli - ev.llegada);
+    if (ev.llegada !== undefined) c.desfase = Math.max(c.desfase, ev.tBoli - ev.llegada);
+    if (ev.tipo === "memoria") c.bloques.push(ev);
+    if (ev.tipo === "pagina") { c.pagina = ev.pagina; if (c.actual) c.actual.pagina = ev.pagina; }
     if (ev.tipo === "bajada") {
       c.tBoli = ev.tBoli;
-      c.actual = { tBajada: ev.tBoli, tSubida: null, puntos: [] };
+      c.actual = { tBajada: ev.tBoli, tSubida: null, pagina: c.pagina, puntos: [] };
       if (c.grabando) c.trazos.push(c.actual);
     } else if (ev.tipo === "punto" || ev.tipo === "error") {
       if (c.tBoli !== null) c.tBoli += ev.dt;
@@ -93,9 +122,9 @@ export function generarSvc(trazos, desfase, { unidadesPorMm = UNIDADES_POR_MM, a
 
 // CSV con los datos en bruto del bolígrafo: un punto por fila, sin convertir.
 export function generarCsv(trazos, desfase) {
-  const filas = ["trazo,x_ncode,y_ncode,presion,t_boli_ms,t_ordenador_ms,inclinacion_x,inclinacion_y,giro"];
+  const filas = ["trazo,pagina,x_ncode,y_ncode,presion,t_boli_ms,t_ordenador_ms,inclinacion_x,inclinacion_y,giro"];
   trazos.forEach((tr, i) => {
-    for (const q of tr.puntos) filas.push([i + 1, q.x, q.y, q.p, q.t, Math.round(q.t - desfase), q.tx, q.ty, q.giro].join(","));
+    for (const q of tr.puntos) filas.push([i + 1, tr.pagina ?? "", q.x, q.y, q.p, q.t, Math.round(q.t - desfase), q.tx, q.ty, q.giro].join(","));
   });
   return filas.join("\n") + "\n";
 }
@@ -119,16 +148,27 @@ function iniciar() {
   const ctx = $("lienzo").getContext("2d");
   const escala = $("lienzo").width / ANCHO_HOJA_MM; // px por mm de la página
   const aviso = (texto = "") => { $("aviso").textContent = texto; };
-  let sdk = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "", pendiente = false;
+  let sdk = null, pluma = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "", pendiente = false;
+  const nuevoSello = (d = new Date(), z = (n) => String(n).padStart(2, "0")) => // hora local en el nombre del fichero
+    `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
 
-  const captura = crearCaptura((q, primero) => {
+  const dibujar = (q, primero) => {
     const p = { x: q.x * MM_POR_NCODE * escala, y: q.y * MM_POR_NCODE * escala };
     if (!primero && previo) {
       ctx.lineWidth = (0.25 + q.p / 1000) * escala;
       ctx.beginPath(); ctx.moveTo(previo.x, previo.y); ctx.lineTo(p.x, p.y); ctx.stroke();
     }
     previo = p;
+  };
+  const captura = crearCaptura((q, primero) => {
+    dibujar(q, primero);
     if (captura.grabando) { puntos++; pendiente = true; pintar(); }
+  });
+  let espera = null; // mensaje del SDK que se está esperando
+  const esperar = (pred, accion, ms) => new Promise((ok) => {
+    const t = setTimeout(() => { espera = null; ok(null); }, ms);
+    espera = { pred, ok: (args) => { clearTimeout(t); espera = null; ok(args ?? true); } };
+    accion();
   });
   const lector = crearLector(captura.evento);
   escucharCrudo(lector);
@@ -144,6 +184,7 @@ function iniciar() {
     $("alternar").textContent = captura.grabando ? "Parar" : "Empezar";
     $("alternar").disabled = !conectado && !captura.grabando;
     for (const id of ["svc", "csv", "json"]) $(id).disabled = !puntos;
+    $("memoria").disabled = !conectado || captura.grabando;
   }
 
   function empezar() {
@@ -152,8 +193,7 @@ function iniciar() {
     captura.trazos = [];
     captura.grabando = true;
     puntos = 0;
-    const d = new Date(), z = (n) => String(n).padStart(2, "0"); // hora local en el nombre del fichero
-    sello = `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+    sello = nuevoSello();
     ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
     aviso();
     pintar();
@@ -170,18 +210,20 @@ function iniciar() {
       aviso("Conectando…");
       probada = false;
       sdk.PenHelper.dotCallback = () => {};
-      sdk.PenHelper.messageCallback = (_mac, tipo) => mensaje(tipo, dispositivo);
+      sdk.PenHelper.messageCallback = (_mac, tipo, args) => mensaje(tipo, dispositivo, args);
       sdk.PenHelper.connectDevice(dispositivo);
     } catch (e) {
       if (e?.name !== "NotFoundError") aviso(`No se pudo conectar: ${e?.message || e}`);
     }
   };
 
-  function mensaje(tipo, dispositivo) {
+  function mensaje(tipo, dispositivo, args) {
+    if (espera?.pred(tipo, args)) espera.ok(args);
     const boli = sdk.PenHelper.pens.find((p) => p.device === dispositivo) || sdk.PenHelper.pens.at(-1);
-    if (tipo === 1) { // autorizado: se graba desde ya
+    if (tipo === 1) { // autorizado: se graba desde ya; guardado sin conexión activado para escribir sin ordenador
       conectado = true;
-      try { boli.mClientV2.ReqSetupDownSampling(false); } catch { /* sin cambio */ }
+      pluma = boli;
+      try { boli.mClientV2.ReqSetupDownSampling(false); boli.SetOfflineDataEnable(true); boli.RequestPenStatus(); } catch { /* sin cambio */ }
       aviso();
       if (!captura.grabando && !pendiente) empezar();
       else if (!captura.grabando) aviso("Hay una grabación sin guardar: guárdala o pulsa «Empezar» para una nueva.");
@@ -198,6 +240,28 @@ function iniciar() {
   $("alternar").onclick = () => {
     if (captura.grabando) { captura.grabando = false; pintar(); }
     else empezar();
+  };
+  // Lo escrito sin conexión se descarga sin borrarlo del bolígrafo y se guarda como una grabación más.
+  $("memoria").onclick = async () => {
+    if (pendiente && !confirm("La grabación actual no se ha guardado en .svc. ¿Borrarla y descargar la memoria?")) return;
+    aviso("Leyendo la memoria del bolígrafo…");
+    captura.bloques = [];
+    const notas = await esperar((t) => t === 48, () => pluma.RequestOfflineNoteList(0, 0), 8000);
+    for (const n of Array.isArray(notas) ? notas : []) {
+      await esperar((t, a) => (t === 51 && a >= 100) || t === 53, () => pluma.RequestOfflineData(n.Section, n.Owner, n.Note, false, []), 120000);
+    }
+    await new Promise((r) => setTimeout(r, 1500)); // el último bloque puede llegar después del 100 %
+    const trazos = await leerMemoria(captura.bloques);
+    if (!trazos.length) return aviso("La memoria del bolígrafo está vacía.");
+    Object.assign(captura, { trazos, grabando: false });
+    puntos = trazos.reduce((n, tr) => n + tr.puntos.length, 0);
+    pendiente = true;
+    sello = `${nuevoSello()}_memoria`;
+    ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
+    for (const tr of trazos) tr.puntos.forEach((q, i) => dibujar(q, i === 0));
+    const paginas = new Set(trazos.map((tr) => tr.pagina)).size;
+    aviso(`Memoria descargada: ${trazos.length} trazos${paginas > 1 ? ` de ${paginas} páginas (el .csv indica la página de cada uno)` : ""}.`);
+    pintar();
   };
   $("svc").onclick = async () => { if (await descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase))) pendiente = false; };
   $("csv").onclick = () => descargar(`neo_${sello}.csv`, generarCsv(captura.trazos, captura.desfase));
