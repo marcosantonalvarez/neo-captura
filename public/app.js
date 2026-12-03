@@ -252,7 +252,7 @@ function iniciar() {
       sdk.PenHelper.connectDevice(dispositivo);
     } catch (e) {
       if (/adapter/i.test(e?.message)) aviso("Google Chrome no puede usar el Bluetooth: actívalo en el ordenador (en Mac, permite a Google Chrome usarlo en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).");
-      else if (e?.name === "NotAllowedError" || e?.name === "SecurityError") aviso("Google Chrome tiene bloqueado el Bluetooth para esta página: permítelo en chrome://settings/content/bluetoothDevices.");
+      else if (e?.name === "NotAllowedError" || e?.name === "SecurityError") aviso("Google Chrome no puede usar el Bluetooth: comprueba que está activado (en Mac, permitido para Google Chrome en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).");
       else if (e?.name !== "NotFoundError") aviso(`No se pudo conectar: ${e?.message || e}`);
     }
   };
