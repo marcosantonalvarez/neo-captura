@@ -154,7 +154,7 @@ function iniciar() {
   const $ = (id) => document.getElementById(id);
   const ctx = $("lienzo").getContext("2d");
   const escala = $("lienzo").width / ANCHO_HOJA_MM; // px por mm de la página
-  const aviso = (texto = "") => { $("aviso").textContent = texto; };
+  const aviso = (texto = "") => { $("aviso").textContent = texto; $("motivo").hidden = !!texto; }; // un solo mensaje a la vez
   let sdk = null, pluma = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "", pendiente = false;
   let vista = null, notasMemoria = null, memoriaVacia = null, ocupado = false; // página del visor; libretas descargadas; estado de la memoria
   const nuevoSello = (d = new Date(), z = (n) => String(n).padStart(2, "0")) => // hora local en el nombre del fichero
@@ -208,8 +208,8 @@ function iniciar() {
     $("alternar").textContent = captura.grabando ? "Parar" : "Empezar";
     $("alternar").disabled = !conectado && !captura.grabando;
     for (const id of ["svc", "csv", "json"]) $(id).disabled = !puntos;
-    const motivo = !conectado || ocupado ? "" : captura.grabando ? "Pulsa «Parar» para descargar la memoria del bolígrafo."
-      : memoriaVacia ? "La memoria del bolígrafo está vacía." : "";
+    const motivo = !conectado || ocupado ? "" : memoriaVacia ? "La memoria del bolígrafo está vacía."
+      : captura.grabando ? "Pulsa «Parar» para descargar la memoria del bolígrafo." : "";
     $("memoria").disabled = !conectado || ocupado || !!motivo;
     $("borrar").disabled = !conectado || ocupado || !!motivo;
     $("motivo").textContent = motivo;
@@ -218,15 +218,18 @@ function iniciar() {
     $("pagina").textContent = `Página ${String(vista ?? "?").split(".").pop()} · ${ps.indexOf(vista) + 1} de ${ps.length}`;
   }
 
-  function empezar() {
-    if (pendiente && !confirm("La grabación actual no se ha guardado en .svc. ¿Borrarla y empezar una nueva?")) return;
+  function vaciar() { // quita la grabación de la pantalla
     pendiente = false;
     captura.trazos = [];
-    captura.grabando = true;
     puntos = 0;
-    sello = nuevoSello();
     vista = null;
     ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
+  }
+  function empezar() {
+    if (pendiente && !confirm("La grabación actual no se ha guardado en .svc. ¿Borrarla y empezar una nueva?")) return;
+    vaciar();
+    captura.grabando = true;
+    sello = nuevoSello();
     aviso();
     pintar();
   }
@@ -333,11 +336,11 @@ function iniciar() {
     if (!(await descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase)))) return;
     pendiente = false;
     // Tras guardar una descarga de la memoria, se ofrece borrarla del bolígrafo.
-    if (notasMemoria?.length && sello.endsWith("_memoria") && conectado && confirm("Guardado. ¿Borrar la memoria del bolígrafo?")) borrarMemoria(notasMemoria);
+    if (notasMemoria?.length && sello.endsWith("_memoria") && conectado && confirm("Guardado. ¿Borrar la memoria del bolígrafo? También se quitará de la pantalla: si quieres el .csv o el .json, guárdalos antes.")) borrarMemoria(notasMemoria);
   };
   $("borrar").onclick = () => {
     const sinGuardar = sello.endsWith("_memoria") && pendiente;
-    if (confirm(sinGuardar ? "Lo descargado de la memoria no está guardado. ¿Borrar la memoria del bolígrafo igualmente?"
+    if (confirm(sinGuardar ? "Lo descargado de la memoria no está guardado y se perderá. ¿Borrar la memoria del bolígrafo igualmente?"
       : "¿Borrar la memoria del bolígrafo? Lo que no hayas descargado y guardado se perderá.")) borrarMemoria(null);
   };
   // Borra lo guardado sin conexión, por libreta (sección y propietario): las libretas descargadas o, si no se
@@ -353,6 +356,7 @@ function iniciar() {
     notasMemoria = null;
     const quedan = await esperar((t) => t === 48, () => pluma.RequestOfflineNoteList(0, 0), 8000);
     memoriaVacia = Array.isArray(quedan) ? quedan.length === 0 : null;
+    if (ok && sello.endsWith("_memoria")) vaciar(); // lo descargado de la memoria desaparece con ella
     aviso(ok ? "Memoria del bolígrafo borrada." : "El bolígrafo no confirmó el borrado: comprueba la memoria antes de seguir.");
     pintar();
   }
