@@ -148,17 +148,26 @@ export function generarJson(trazos, desfase, fichero) {
   }, null, 2) + "\n";
 }
 // ---------- Interfaz ----------
+// Conectado, todo lo que se escribe aparece y se queda en pantalla. «Guardar» lo guarda a la vez en .svc, .csv y
+// .json y deja la pantalla limpia. Al conectar, la aplicación descarga sola lo escrito sin conexión (la memoria del
+// bolígrafo) y lo añade; se borra del bolígrafo cuando se ha guardado.
 if (typeof document !== "undefined") iniciar();
 
 function iniciar() {
   const $ = (id) => document.getElementById(id);
   const ctx = $("lienzo").getContext("2d");
   const escala = $("lienzo").width / ANCHO_HOJA_MM; // px por mm de la página
-  const aviso = (texto = "") => { $("aviso").textContent = texto; $("motivo").hidden = !!texto; }; // un solo mensaje a la vez
-  let sdk = null, pluma = null, conectado = false, probada = false, previo = null, puntos = 0, sello = "", pendiente = false;
-  let vista = null, notasMemoria = null, memoriaVacia = null, ocupado = false; // página del visor; libretas descargadas; estado de la memoria
+  const aviso = (texto = "", error = false) => { $("aviso").textContent = texto; $("aviso").className = error ? "error" : ""; };
+  const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = (...a) => console.info("Neo Captura:", ...a);
+  const clave = (tr) => `${tr.pagina}|${tr.tBajada}`;
   const nuevoSello = (d = new Date(), z = (n) => String(n).padStart(2, "0")) => // hora local en el nombre del fichero
     `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+  let sdk = null, pluma = null, conectado = false, conexion = 0, intento = 0, probada = false;
+  let fase = "Sin conectar", ocupado = "", vista = null, previo = null;
+  let memoria = null; // libretas descargadas de la memoria: se borran del bolígrafo al guardar
+  // Trazos ya guardados (también entre sesiones): si vuelven a llegar de la memoria, no se repiten.
+  const guardados = new Set(JSON.parse(localStorage.getItem("neoCapturaGuardados") || "[]"));
 
   const dibujar = (q, primero) => {
     const p = { x: q.x * MM_POR_NCODE * escala, y: q.y * MM_POR_NCODE * escala };
@@ -168,22 +177,13 @@ function iniciar() {
     }
     previo = p;
   };
-  // Conectado, el bolígrafo no guarda nada en su memoria: lo escrito en pausa no se puede perder. Si la grabación
-  // actual no está guardada, se aparta y pasa a la siguiente; si no, empieza una grabación nueva.
-  let enPausa = [];
   const captura = crearCaptura((q, primero, tr) => {
-    if (!captura.grabando && conectado && primero) {
-      if (pendiente) { enPausa.push(tr); aviso("En pausa: lo que escribes se guarda aparte y pasará a la grabación siguiente."); }
-      else { empezar(); captura.trazos.push(tr); }
-    }
-    if (!captura.grabando) return;
-    puntos++;
-    pendiente = true;
     if (tr.pagina !== vista) verPagina(tr.pagina); // al cambiar de página, el visor la sigue
-    else dibujar(q, primero);
-    pintar();
+    else { dibujar(q, primero); pintar(); }
   });
-  const paginas = () => [...new Set(captura.trazos.filter((tr) => tr.puntos.length).map((tr) => tr.pagina))];
+  captura.grabando = true; // se graba todo lo que llega
+  const trazos = () => captura.trazos.filter((tr) => tr.puntos.length);
+  const paginas = () => [...new Set(trazos().map((tr) => tr.pagina))];
   function verPagina(p) {
     vista = p;
     ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
@@ -191,75 +191,53 @@ function iniciar() {
     pintar();
   }
   const pasarPagina = (paso) => { const ps = paginas(); verPagina(ps[(ps.indexOf(vista) + paso + ps.length) % ps.length]); };
-  let espera = null; // mensaje del SDK que se está esperando
+  function vaciar() {
+    captura.trazos = [];
+    vista = null;
+    ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
+    pintar();
+  }
+  function pintar() {
+    const ts = trazos(), n = ts.reduce((s, tr) => s + tr.puntos.length, 0), ps = paginas();
+    $("estado").textContent = ocupado || fase;
+    $("estado").className = `estado ${conectado ? "conectado" : ""}`;
+    $("puntos").textContent = n ? `${n.toLocaleString("es-ES")} puntos` : "";
+    $("conectar").hidden = conectado;
+    $("guardar").disabled = $("descartar").disabled = !n || !!ocupado;
+    $("paginas").hidden = ps.length < 2;
+    $("pagina").textContent = `Página ${String(vista ?? "?").split(".").pop()} · ${ps.indexOf(vista) + 1} de ${ps.length}`;
+  }
+
+  let espera = null; // respuesta del bolígrafo que se está esperando
   const esperar = (pred, accion, ms) => new Promise((ok) => {
-    const t = setTimeout(() => { espera = null; ok(null); }, ms);
-    espera = { pred, ok: (args) => { clearTimeout(t); espera = null; ok(args ?? true); } };
-    accion();
+    const fin = (v) => { clearTimeout(t); espera = null; ok(v); };
+    const t = setTimeout(() => fin(null), ms);
+    espera = { pred, fin };
+    try { accion(); } catch (e) { console.warn("Neo Captura: orden fallida", e); fin(null); }
   });
   const lector = crearLector(captura.evento);
   escucharCrudo(lector);
   globalThis.neoPaquete = lector; // para probar sin bolígrafo: neoPaquete(bytes, horaDeLlegada)
 
-  function pintar() {
-    const texto = !conectado ? (captura.grabando ? "Bolígrafo desconectado · grabación abierta" : "Sin conectar")
-      : captura.grabando ? "Bolígrafo conectado · grabando" : "Bolígrafo conectado · en pausa";
-    $("estado").textContent = texto;
-    $("estado").className = `estado ${conectado ? (captura.grabando ? "grabando" : "conectado") : ""}`;
-    $("puntos").textContent = puntos ? `${puntos.toLocaleString("es-ES")} puntos` : "";
-    $("conectar").hidden = conectado;
-    $("alternar").textContent = captura.grabando ? "Parar" : "Empezar";
-    $("alternar").disabled = !conectado && !captura.grabando;
-    for (const id of ["svc", "csv", "json"]) $(id).disabled = !puntos;
-    const motivo = !conectado || ocupado ? "" : memoriaVacia ? "La memoria del bolígrafo está vacía."
-      : captura.grabando ? "Pulsa «Parar» para descargar la memoria del bolígrafo." : "";
-    $("memoria").disabled = !conectado || ocupado || !!motivo;
-    $("borrar").disabled = !conectado || ocupado || !!motivo;
-    $("motivo").textContent = motivo;
-    const ps = paginas();
-    $("paginas").hidden = ps.length < 2;
-    $("pagina").textContent = `Página ${String(vista ?? "?").split(".").pop()} · ${ps.indexOf(vista) + 1} de ${ps.length}`;
-  }
-
-  function vaciar() { // quita la grabación de la pantalla
-    pendiente = false;
-    captura.trazos = [];
-    puntos = 0;
-    vista = null;
-    ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
-  }
-  function empezar() {
-    if (pendiente && !confirm("La grabación actual no se ha guardado en .svc. ¿Borrarla y empezar una nueva?")) return;
-    vaciar();
-    [captura.trazos, enPausa] = [enPausa, []];
-    puntos = captura.trazos.reduce((n, tr) => n + tr.puntos.length, 0);
-    pendiente = puntos > 0;
-    captura.grabando = true;
-    sello = nuevoSello();
-    if (puntos) verPagina(captura.trazos.at(-1).pagina);
-    aviso();
-    pintar();
-  }
-
   const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent);
   if (!navigator.bluetooth) aviso(linux ? "En Linux, Chrome trae el Bluetooth desactivado: abre chrome://flags/#enable-web-bluetooth, ponlo en «Enabled» y reinicia Chrome."
-    : "Este navegador no puede conectar con el bolígrafo. Abre la aplicación en Google Chrome, en un ordenador.");
+    : "Este navegador no puede conectar con el bolígrafo. Abre la aplicación en Google Chrome, en un ordenador.", true);
 
-  let intento = 0; // cada pulsación de «Conectar» deja sin efecto la anterior
   $("conectar").onclick = async () => {
     if (!navigator.bluetooth) return;
     try {
       const disponible = await navigator.bluetooth.getAvailability?.().catch(() => true);
-      if (disponible === false) return aviso("Este ordenador no tiene Bluetooth o Chrome no lo detecta.");
-      sdk ??= await import("./vendor/web_pen_sdk/web_pen_sdk.js");
-      sdk.PenHelper.debugMode?.(false);
+      if (disponible === false) return aviso("Este ordenador no tiene Bluetooth o Chrome no lo detecta.", true);
+      sdk ??= globalThis.neoSdk ?? await import("./vendor/web_pen_sdk/web_pen_sdk.js"); // neoSdk: bolígrafo simulado de las pruebas
+      sdk.PenHelper.debugMode?.(new URLSearchParams(location.search).has("registro"));
       const dispositivo = await navigator.bluetooth.requestDevice({ filters: FILTROS });
       const este = ++intento;
+      log("conectando con", dispositivo.name, dispositivo.id, "gatt conectado:", dispositivo.gatt?.connected);
       // Un intento anterior puede seguir colgado (connect() sin respuesta, y el SDK espera sin límite):
       // disconnect() lo cancela. Se hace siempre, como al recargar la página.
       dispositivo.gatt?.disconnect();
-      await new Promise((r) => setTimeout(r, 500));
-      aviso("Conectando…");
+      await pausa(500);
+      fase = "Conectando…"; aviso(); pintar();
       probada = false;
       sdk.PenHelper.dotCallback = () => {};
       sdk.PenHelper.messageCallback = (_mac, tipo, args) => mensaje(tipo, dispositivo, args);
@@ -268,140 +246,164 @@ function iniciar() {
       sdk.PenHelper.connectDevice(dispositivo);
       setTimeout(() => { // sin respuesta en 15 s: se corta para poder volver a intentarlo sin recargar
         if (este !== intento || conectado) return;
+        log("sin respuesta en 15 s; gatt conectado:", dispositivo.gatt?.connected);
         dispositivo.gatt?.disconnect();
-        aviso("No se ha podido conectar. Pon y quita la tapa del bolígrafo y vuelve a pulsar «Conectar bolígrafo».");
+        fase = "Sin conectar"; pintar();
+        aviso("No se ha podido conectar. Pon y quita la tapa del bolígrafo y vuelve a pulsar «Conectar bolígrafo».", true);
       }, 15000);
     } catch (e) {
-      if (/adapter/i.test(e?.message)) aviso("Google Chrome no puede usar el Bluetooth: actívalo en el ordenador (en Mac, permite a Google Chrome usarlo en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).");
-      else if (e?.name === "NotAllowedError" || e?.name === "SecurityError") aviso("Google Chrome no puede usar el Bluetooth: comprueba que está activado (en Mac, permitido para Google Chrome en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).");
-      else if (e?.name !== "NotFoundError") aviso(`No se pudo conectar: ${e?.message || e}`);
+      if (/adapter/i.test(e?.message)) aviso("Google Chrome no puede usar el Bluetooth: actívalo en el ordenador (en Mac, permite a Google Chrome usarlo en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).", true);
+      else if (e?.name === "NotAllowedError" || e?.name === "SecurityError") aviso("Google Chrome no puede usar el Bluetooth: comprueba que está activado (en Mac, permitido para Google Chrome en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).", true);
+      else if (e?.name !== "NotFoundError") aviso(`No se pudo conectar: ${e?.message || e}`, true);
     }
   };
 
   function mensaje(tipo, dispositivo, args) {
-    if (espera?.pred(tipo, args)) espera.ok(args);
+    if (tipo !== 51) log("mensaje del bolígrafo", tipo); // 51: progreso de la descarga
+    if (espera?.pred(tipo, args)) espera.fin(args ?? true);
     const boli = sdk.PenHelper.pens.find((p) => p.device === dispositivo) || sdk.PenHelper.pens.at(-1);
-    if (tipo === 1) { // autorizado: se graba desde ya; guardado sin conexión activado para escribir sin ordenador
+    if (tipo === 1) { // autorizado
       conectado = true;
+      conexion++;
       pluma = boli;
-      preparar(boli);
+      fase = "Bolígrafo conectado";
       aviso();
-      if (!captura.grabando && !pendiente) empezar();
-      else if (!captura.grabando) aviso("Hay una grabación sin guardar: guárdala o pulsa «Empezar» para una nueva.");
+      preparar(boli);
     } else if (tipo === 2) { // pide contraseña: se prueba 0000 una sola vez
       if (!probada) { probada = true; boli?.InputPassword?.("0000"); }
-      else aviso("El bolígrafo tiene contraseña. Quítala con la aplicación Neo Studio y vuelve a conectar.");
-    } else if (tipo === 4) { // desconectado (al cortar un intento colgado también llega: entonces no se avisa)
+      else aviso("El bolígrafo tiene contraseña. Quítala con la aplicación Neo Studio y vuelve a conectar.", true);
+    } else if (tipo === 4) { // desconectado (también al cortar un intento colgado: entonces no se avisa)
+      espera?.fin(null);
       if (!conectado) return pintar();
       conectado = false;
-      aviso("Se ha perdido la conexión. Lo que se escriba mientras tanto queda en la memoria del bolígrafo. Pulsa «Conectar bolígrafo» y vuelve a elegirlo en la lista.");
+      fase = "Sin conectar";
+      ocupado = "";
+      aviso("Se ha perdido la conexión. Lo que se escriba mientras tanto queda en la memoria del bolígrafo y se descargará al volver a pulsar «Conectar bolígrafo».", true);
     }
     pintar();
   }
 
-  // Ajustes de uno en uno (el bolígrafo atiende una orden cada vez) y comprobación en su estado.
+  // Ajustes de uno en uno (el bolígrafo atiende una orden cada vez), comprobación en su estado y descarga de la memoria.
   async function preparar(boli) {
-    const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+    const esta = conexion;
+    ocupado = "Preparando el bolígrafo…"; pintar();
+    captura.estadoBoli = null;
     for (const orden of [() => boli.mClientV2.ReqSetupDownSampling(false), () => boli.SetOfflineDataEnable(true), () => boli.RequestPenStatus()]) {
       try { orden(); } catch (e) { console.warn("Neo Captura: orden fallida", e); }
       await pausa(500);
     }
+    ocupado = "";
+    if (esta !== conexion || !conectado) return pintar();
     const st = captura.estadoBoli;
-    console.info("Neo Captura: estado del bolígrafo", st);
-    if (st && !st.guardadoSinConexion) aviso("El bolígrafo no ha activado el guardado sin conexión: desconéctalo y vuelve a conectarlo.");
-    const n = await esperar((t) => t === 48, () => boli.RequestOfflineNoteList(0, 0), 8000);
-    console.info("Neo Captura: libretas en la memoria", n);
-    memoriaVacia = Array.isArray(n) ? n.length === 0 : null;
-    if (memoriaVacia === false) aviso("Hay escritura sin conexión en la memoria del bolígrafo: para recuperarla, pulsa «Parar» y «Descargar memoria».");
+    log("estado del bolígrafo", st);
+    if (st && !st.guardadoSinConexion) aviso("El bolígrafo no ha activado el guardado sin conexión: pon y quita la tapa y vuelve a conectarlo.", true);
+    await descargarMemoria(esta);
+  }
+
+  async function descargarMemoria(esta) {
+    const sigue = () => esta === conexion && conectado;
+    ocupado = "Leyendo la memoria del bolígrafo…"; pintar();
+    Object.assign(captura, { bloques: [], anunciados: 0 });
+    const notas = await esperar((t) => t === 48, () => pluma.RequestOfflineNoteList(0, 0), 8000);
+    log("libretas en la memoria", notas);
+    for (const n of Array.isArray(notas) ? notas : []) {
+      if (!sigue()) break;
+      await esperar((t, a) => (t === 51 && a >= 100) || t === 53, () => pluma.RequestOfflineData(n.Section, n.Owner, n.Note, false, []), 120000);
+    }
+    if (notas?.length && sigue()) await pausa(1500); // el último bloque puede llegar después del 100 %
+    ocupado = "";
+    if (!sigue()) return pintar();
+    if (!Array.isArray(notas)) { pintar(); return aviso("El bolígrafo no respondió al pedirle su memoria. Pon y quita la tapa y vuelve a conectarlo.", true); }
+    if (!notas.length) return pintar();
+    const leidos = await leerMemoria(captura.bloques);
+    const completa = leidos.length >= captura.anunciados;
+    const ya = new Set(captura.trazos.map(clave));
+    const nuevos = leidos.filter((tr) => tr.puntos.length && !ya.has(clave(tr)) && !guardados.has(clave(tr)));
+    log("memoria:", leidos.length, "trazos,", captura.anunciados, "anunciados,", nuevos.length, "nuevos");
+    memoria = completa ? { notas, conexion: esta } : null;
+    if (completa && !nuevos.length) { // todo lo que tenía ya estaba guardado
+      if (await borrarMemoria()) aviso("La memoria del bolígrafo ya estaba guardada: se ha borrado del bolígrafo.");
+      return;
+    }
+    captura.trazos = [...captura.trazos, ...nuevos].sort((a, b) => a.tBajada - b.tBajada);
+    if (nuevos.length) verPagina(nuevos[0].pagina);
+    const n = new Set(nuevos.map((tr) => tr.pagina)).size;
+    if (completa) aviso(`Descargado de la memoria del bolígrafo: ${nuevos.length} trazos${n > 1 ? ` en ${n} páginas` : ""}. Al guardar, se borrará del bolígrafo.`);
+    else aviso(`Descarga incompleta de la memoria (${leidos.length} de ${captura.anunciados} trazos). Guarda lo descargado y vuelve a conectar el bolígrafo; su memoria no se borrará.`, true);
     pintar();
   }
 
-  $("alternar").onclick = () => {
-    if (captura.grabando) { captura.grabando = false; pintar(); }
-    else empezar();
-  };
-  // Lo escrito sin conexión se descarga sin borrarlo del bolígrafo y se guarda como una grabación más.
-  $("memoria").onclick = async () => {
-    if (pendiente && !confirm("La grabación actual no se ha guardado en .svc. ¿Borrarla y descargar la memoria?")) return;
-    aviso("Leyendo la memoria del bolígrafo…");
-    Object.assign(captura, { bloques: [], anunciados: 0 });
-    ocupado = true;
-    pintar();
-    const notas = await esperar((t) => t === 48, () => pluma.RequestOfflineNoteList(0, 0), 8000);
-    for (const n of Array.isArray(notas) ? notas : []) {
-      await esperar((t, a) => (t === 51 && a >= 100) || t === 53, () => pluma.RequestOfflineData(n.Section, n.Owner, n.Note, false, []), 120000);
-    }
-    await new Promise((r) => setTimeout(r, 1500)); // el último bloque puede llegar después del 100 %
-    ocupado = false;
-    if (!Array.isArray(notas)) { pintar(); return aviso("El bolígrafo no respondió. Vuelve a pulsar «Descargar memoria»."); }
-    const trazos = await leerMemoria(captura.bloques);
-    if (!trazos.length) { memoriaVacia = true; pintar(); return aviso("La memoria del bolígrafo está vacía."); }
-    const completa = trazos.length >= captura.anunciados;
-    Object.assign(captura, { trazos, grabando: false });
-    puntos = trazos.reduce((n, tr) => n + tr.puntos.length, 0);
-    pendiente = true;
-    sello = `${nuevoSello()}_memoria`;
-    notasMemoria = completa ? notas : null; // si falta algo, no se ofrece borrar
-    verPagina(paginas()[0]);
-    const n = paginas().length;
-    aviso(completa ? `Memoria descargada: ${trazos.length} trazos${n > 1 ? ` en ${n} páginas` : ""}. Guárdala y después podrás borrarla del bolígrafo.`
-      : `Descarga incompleta: ${trazos.length} de ${captura.anunciados} trazos. Guárdala y vuelve a descargar antes de borrar la memoria.`);
-  };
-  $("anterior").onclick = () => pasarPagina(-1);
-  $("siguiente").onclick = () => pasarPagina(1);
-  $("svc").onclick = async () => {
-    if (!(await descargar(`neo_${sello}.svc`, generarSvc(captura.trazos, captura.desfase)))) return;
-    pendiente = false;
-    // Tras guardar una descarga de la memoria, se ofrece borrarla del bolígrafo.
-    if (notasMemoria?.length && sello.endsWith("_memoria") && conectado && confirm("Guardado. ¿Borrar la memoria del bolígrafo? También se quitará de la pantalla: si quieres el .csv o el .json, guárdalos antes.")) borrarMemoria(notasMemoria);
-  };
-  $("borrar").onclick = () => {
-    const sinGuardar = sello.endsWith("_memoria") && pendiente;
-    if (confirm(sinGuardar ? "Lo descargado de la memoria no está guardado y se perderá. ¿Borrar la memoria del bolígrafo igualmente?"
-      : "¿Borrar la memoria del bolígrafo? Lo que no hayas descargado y guardado se perderá.")) borrarMemoria(null);
-  };
-  // Borra lo guardado sin conexión, por libreta (sección y propietario): las libretas descargadas o, si no se
-  // indican, todas las que tenga el bolígrafo.
-  async function borrarMemoria(notas) {
-    notas ??= await esperar((t) => t === 48, () => pluma.RequestOfflineNoteList(0, 0), 8000);
-    const grupos = Map.groupBy(Array.isArray(notas) ? notas : [], (n) => `${n.Section}.${n.Owner}`);
-    let ok = Array.isArray(notas);
-    for (const ns of grupos.values()) {
+  // Borra del bolígrafo las libretas descargadas, por sección y propietario.
+  async function borrarMemoria() {
+    const { notas } = memoria;
+    memoria = null;
+    ocupado = "Borrando la memoria del bolígrafo…"; pintar();
+    let ok = true;
+    for (const ns of Map.groupBy(notas, (n) => `${n.Section}.${n.Owner}`).values()) {
       const r = await esperar((t) => t === 165, () => pluma.RequestOfflineDelete(ns[0].Section, ns[0].Owner, ns.map((n) => n.Note)), 8000);
       if (!r || r.Result === false) ok = false;
     }
-    notasMemoria = null;
-    const quedan = await esperar((t) => t === 48, () => pluma.RequestOfflineNoteList(0, 0), 8000);
-    memoriaVacia = Array.isArray(quedan) ? quedan.length === 0 : null;
-    if (ok && sello.endsWith("_memoria")) vaciar(); // lo descargado de la memoria desaparece con ella
-    aviso(ok ? "Memoria del bolígrafo borrada." : "El bolígrafo no confirmó el borrado: comprueba la memoria antes de seguir.");
+    ocupado = "";
     pintar();
+    if (!ok) aviso("El bolígrafo no confirmó el borrado de su memoria; se volverá a intentar al conectarlo. Lo ya guardado no se repetirá.", true);
+    return ok;
   }
-  $("csv").onclick = () => descargar(`neo_${sello}.csv`, generarCsv(captura.trazos, captura.desfase));
-  $("json").onclick = () => descargar(`neo_${sello}.json`, generarJson(captura.trazos, captura.desfase, `neo_${sello}.svc`));
 
-  addEventListener("beforeunload", (e) => { if (pendiente || enPausa.length) e.preventDefault(); });
+  $("guardar").onclick = async () => {
+    const ts = trazos().sort((a, b) => a.tBajada - b.tBajada); // en orden de hora, venga del directo o de la memoria
+    if (!Number.isFinite(captura.desfase)) return aviso("Falta la hora del bolígrafo: vuelve a conectarlo y guarda otra vez.", true);
+    const nombre = `neo_${nuevoSello()}`;
+    let donde;
+    try {
+      donde = await guardarFicheros([[`${nombre}.svc`, generarSvc(ts, captura.desfase)], [`${nombre}.csv`, generarCsv(ts, captura.desfase)],
+        [`${nombre}.json`, generarJson(ts, captura.desfase, `${nombre}.svc`)]]);
+    } catch (e) { return aviso(`No se pudo guardar: ${e?.message || e}. Vuelve a pulsar «Guardar» y elige la carpeta.`, true); }
+    if (!donde) return; // se canceló la elección de carpeta
+    for (const tr of ts) guardados.add(clave(tr));
+    localStorage.setItem("neoCapturaGuardados", JSON.stringify([...guardados].slice(-20000)));
+    const borrar = memoria && memoria.conexion === conexion && conectado; // si se desconectó, puede haber algo nuevo en la memoria
+    if (!borrar) memoria = null;
+    vaciar();
+    const hecho = `Guardado en ${donde}: ${nombre}.svc, .csv y .json.`;
+    aviso(hecho);
+    if (borrar && (await borrarMemoria())) aviso(`${hecho} Memoria del bolígrafo borrada.`);
+  };
+  $("descartar").onclick = () => {
+    if (!confirm("¿Quitar de la pantalla lo escrito, sin guardarlo?")) return;
+    memoria = null; // lo que venía de la memoria sigue en el bolígrafo y se volverá a descargar al conectar
+    vaciar();
+    aviso();
+  };
+  $("anterior").onclick = () => pasarPagina(-1);
+  $("siguiente").onclick = () => pasarPagina(1);
+  addEventListener("beforeunload", (e) => { if (trazos().length) e.preventDefault(); });
   pintar();
 }
 
-// Abre el diálogo de «Guardar como» del sistema (Chrome); si no existe, descarga normal.
-async function descargar(nombre, texto) {
-  if (globalThis.showSaveFilePicker) {
-    try {
-      const ext = nombre.split(".").pop();
-      const fichero = await showSaveFilePicker({ suggestedName: nombre, types: [{ description: `Fichero .${ext}`, accept: { "text/plain": [`.${ext}`] } }] });
-      const w = await fichero.createWritable();
+// Guarda los ficheros en la carpeta que se elige la primera vez (Chrome); si no se puede elegir, como descargas.
+let carpeta = null;
+async function guardarFicheros(ficheros) {
+  if (!globalThis.showDirectoryPicker) {
+    for (const [nombre, texto] of ficheros) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([texto], { type: "text/plain" }));
+      a.download = nombre;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+    return "Descargas";
+  }
+  try {
+    carpeta ??= await showDirectoryPicker({ id: "neo-captura", mode: "readwrite" });
+  } catch (e) { if (e?.name === "AbortError") return null; throw e; }
+  try {
+    for (const [nombre, texto] of ficheros) {
+      const w = await (await carpeta.getFileHandle(nombre, { create: true })).createWritable();
       await w.write(texto);
       await w.close();
-      return true;
-    } catch (e) { if (e?.name !== "AbortError") alert(`No se pudo guardar: ${e?.message || e}`); return false; }
-  }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([texto], { type: "text/plain" }));
-  a.download = nombre;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  return true;
+    }
+  } catch (e) { carpeta = null; throw e; } // la próxima vez se vuelve a elegir la carpeta
+  return `la carpeta «${carpeta.name}»`;
 }
 
 // Copia cada notificación Bluetooth antes de que la reciba el SDK. Si el SDK se vuelve a suscribir
