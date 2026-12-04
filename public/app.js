@@ -168,9 +168,12 @@ function iniciar() {
     }
     previo = p;
   };
+  // Conectado, el bolígrafo no guarda nada en su memoria: lo escrito en pausa no se puede perder. Si la grabación
+  // actual no está guardada, se aparta y pasa a la siguiente; si no, empieza una grabación nueva.
+  let enPausa = [];
   const captura = crearCaptura((q, primero, tr) => {
-    if (!captura.grabando && conectado && primero) { // escribir en pausa abre una grabación nueva si no hay nada sin guardar
-      if (pendiente) aviso("En pausa: lo que escribes no se graba. Guarda la grabación o pulsa «Empezar».");
+    if (!captura.grabando && conectado && primero) {
+      if (pendiente) { enPausa.push(tr); aviso("En pausa: lo que escribes se guarda aparte y pasará a la grabación siguiente."); }
       else { empezar(); captura.trazos.push(tr); }
     }
     if (!captura.grabando) return;
@@ -228,8 +231,12 @@ function iniciar() {
   function empezar() {
     if (pendiente && !confirm("La grabación actual no se ha guardado en .svc. ¿Borrarla y empezar una nueva?")) return;
     vaciar();
+    [captura.trazos, enPausa] = [enPausa, []];
+    puntos = captura.trazos.reduce((n, tr) => n + tr.puntos.length, 0);
+    pendiente = puntos > 0;
     captura.grabando = true;
     sello = nuevoSello();
+    if (puntos) verPagina(captura.trazos.at(-1).pagina);
     aviso();
     pintar();
   }
@@ -363,7 +370,7 @@ function iniciar() {
   $("csv").onclick = () => descargar(`neo_${sello}.csv`, generarCsv(captura.trazos, captura.desfase));
   $("json").onclick = () => descargar(`neo_${sello}.json`, generarJson(captura.trazos, captura.desfase, `neo_${sello}.svc`));
 
-  addEventListener("beforeunload", (e) => { if (pendiente) e.preventDefault(); });
+  addEventListener("beforeunload", (e) => { if (pendiente || enPausa.length) e.preventDefault(); });
   pintar();
 }
 
