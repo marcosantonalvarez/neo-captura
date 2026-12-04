@@ -245,6 +245,7 @@ function iniciar() {
   if (!navigator.bluetooth) aviso(linux ? "En Linux, Chrome trae el Bluetooth desactivado: abre chrome://flags/#enable-web-bluetooth, ponlo en «Enabled» y reinicia Chrome."
     : "Este navegador no puede conectar con el bolígrafo. Abre la aplicación en Google Chrome, en un ordenador.");
 
+  let intento = 0; // cada pulsación de «Conectar» deja sin efecto la anterior
   $("conectar").onclick = async () => {
     if (!navigator.bluetooth) return;
     try {
@@ -253,15 +254,23 @@ function iniciar() {
       sdk ??= await import("./vendor/web_pen_sdk/web_pen_sdk.js");
       sdk.PenHelper.debugMode?.(false);
       const dispositivo = await navigator.bluetooth.requestDevice({ filters: FILTROS });
+      const este = ++intento;
+      // Un intento anterior puede seguir colgado (connect() sin respuesta, y el SDK espera sin límite):
+      // disconnect() lo cancela. Se hace siempre, como al recargar la página.
+      dispositivo.gatt?.disconnect();
+      await new Promise((r) => setTimeout(r, 500));
       aviso("Conectando…");
       probada = false;
       sdk.PenHelper.dotCallback = () => {};
       sdk.PenHelper.messageCallback = (_mac, tipo, args) => mensaje(tipo, dispositivo, args);
-      // Al reconectar, el SDK puede conservar la conexión anterior y responder «ya conectado» sin hacer nada.
-      if (dispositivo.gatt?.connected) { dispositivo.gatt.disconnect(); await new Promise((r) => setTimeout(r, 500)); }
       sdk.PenHelper.pens = sdk.PenHelper.pens.filter((p) => p.device !== dispositivo && p.device?.gatt?.connected);
       sdk.PenHelper.connectingQueue = [];
       sdk.PenHelper.connectDevice(dispositivo);
+      setTimeout(() => { // sin respuesta en 15 s: se corta para poder volver a intentarlo sin recargar
+        if (este !== intento || conectado) return;
+        dispositivo.gatt?.disconnect();
+        aviso("No se ha podido conectar. Pon y quita la tapa del bolígrafo y vuelve a pulsar «Conectar bolígrafo».");
+      }, 15000);
     } catch (e) {
       if (/adapter/i.test(e?.message)) aviso("Google Chrome no puede usar el Bluetooth: actívalo en el ordenador (en Mac, permite a Google Chrome usarlo en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).");
       else if (e?.name === "NotAllowedError" || e?.name === "SecurityError") aviso("Google Chrome no puede usar el Bluetooth: comprueba que está activado (en Mac, permitido para Google Chrome en Ajustes del Sistema › Privacidad y seguridad › Bluetooth).");
@@ -282,7 +291,8 @@ function iniciar() {
     } else if (tipo === 2) { // pide contraseña: se prueba 0000 una sola vez
       if (!probada) { probada = true; boli?.InputPassword?.("0000"); }
       else aviso("El bolígrafo tiene contraseña. Quítala con la aplicación Neo Studio y vuelve a conectar.");
-    } else if (tipo === 4) { // desconectado
+    } else if (tipo === 4) { // desconectado (al cortar un intento colgado también llega: entonces no se avisa)
+      if (!conectado) return pintar();
       conectado = false;
       aviso("Se ha perdido la conexión. Lo que se escriba mientras tanto queda en la memoria del bolígrafo. Pulsa «Conectar bolígrafo» y vuelve a elegirlo en la lista.");
     }
