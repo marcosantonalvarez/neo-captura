@@ -12,8 +12,8 @@ borra al guardar el `.csv`.
 - `.json`: metadatos (desfase del reloj del bolígrafo y unidades del `.svc`).
 - `_balanza.csv` (si se conectó una balanza con «Conectar balanza», Web Serial): `t_ordenador_ms,gramos,linea`.
 
-Una tabla muestra en vivo la media, el mínimo y el máximo del último segundo de la presión, la inclinación X/Y y el giro,
-los puntos por segundo y la última lectura de la balanza; se actualiza 2 veces por segundo.
+Una tabla muestra en vivo la media, el mínimo y el máximo de la presión, la inclinación X/Y y el giro en el intervalo
+elegido (1 a 10 s), los puntos por segundo y la última lectura de la balanza; se actualiza 2 veces por segundo.
 
 Sin servidor: no envía datos a ningún sitio.
 

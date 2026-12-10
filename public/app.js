@@ -184,7 +184,7 @@ function iniciar() {
   let memoria = null; // libretas descargadas de la memoria: se borran del bolígrafo al guardar el .csv
   let puerto = null, lectorSerie = null, lecturas = []; // balanza
   let nombre = null, csvHasta = 0, balanzaHasta = 0; // nombre de esta grabación y datos ya bajados en .csv y _balanza.csv
-  let muestras = []; // lo que ha llegado del bolígrafo en el último segundo, para la tabla
+  let muestras = []; // lo que ha llegado del bolígrafo en los últimos 10 s (el intervalo más largo), para la tabla
   // Trazos ya guardados (también entre sesiones): si vuelven a llegar de la memoria, no se repiten.
   const guardados = new Set(JSON.parse(localStorage.getItem("neoCapturaGuardados") || "[]"));
 
@@ -245,21 +245,22 @@ function iniciar() {
     if (ev.tipo === "punto" || ev.tipo === "error") muestras.push({ ...ev, t: Date.now() });
   });
 
-  // Tabla en vivo: media, mínimo y máximo del último segundo, 2 veces por segundo; de la balanza, la última lectura.
+  // Tabla en vivo: media, mínimo y máximo del intervalo elegido, 2 veces por segundo; de la balanza, la última lectura.
+  for (let s = 1; s <= 10; s++) $("intervalo").add(new Option(`${s} s`, s));
   function pintarTabla() {
-    const filas = $("tabla").tBodies[0].rows, ul = lecturas.at(-1);
-    muestras = muestras.filter((m) => m.t >= Date.now() - 1000);
-    const con = muestras.filter((m) => m.tipo === "punto");
+    const filas = $("tabla").tBodies[0].rows, ul = lecturas.at(-1), s = Number($("intervalo").value);
+    muestras = muestras.filter((m) => m.t >= Date.now() - 10000);
+    const ventana = muestras.filter((m) => m.t >= Date.now() - s * 1000), con = ventana.filter((m) => m.tipo === "punto");
     const fila = (i, xs) => [...filas[i].cells].slice(1).forEach((c, k) => {
       c.textContent = xs.length ? Math.round([xs.reduce((a, b) => a + b, 0) / xs.length, Math.min(...xs), Math.max(...xs)][k]) : "—";
     });
-    fila(0, muestras.map((m) => m.p));
+    fila(0, ventana.map((m) => m.p));
     for (const [i, k] of [[1, "tx"], [2, "ty"], [3, "giro"]]) fila(i, con.map((m) => m[k]));
-    filas[4].cells[1].textContent = muestras.length ? con.length : "—";
+    filas[4].cells[1].textContent = ventana.length ? Math.round(con.length / s) : "—"; // por segundo
     filas[5].hidden = !puerto;
     filas[5].cells[1].textContent = ul ? ul.numero ?? ul.linea.trim() : "—";
-    $("estadoVivo").textContent = !muestras.length ? "Sin datos del bolígrafo en el último segundo."
-      : con.length < muestras.length ? `${muestras.length - con.length} tramas/s sin posición (la presión sí llega).` : "";
+    $("estadoVivo").textContent = !ventana.length ? "Sin datos del bolígrafo en el intervalo."
+      : con.length < ventana.length ? `${Math.round((ventana.length - con.length) / s)} tramas/s sin posición (la presión sí llega).` : "";
     pintar();
   }
   setInterval(pintarTabla, 500);
