@@ -16,7 +16,7 @@
   .estado { font-size: 20px; font-weight: 600; color: #777; }
   .estado.conectado { color: #1e7a3c; }
   .hoja { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-  #puntos { font-size: 14px; color: #666; min-height: 18px; }
+  #velocidad { font-size: 14px; color: #444; }
   .fila { display: flex; gap: 18px; align-items: center; min-height: 30px; font-size: 14px; color: #666; }
   .paginas { display: inline-flex; gap: 8px; align-items: center; }
   .paginas[hidden] { display: none; }
@@ -25,10 +25,30 @@
   button { padding: 10px 18px; font-size: 15px; border: 1px solid #1c1c1c; border-radius: 8px; background: #1c1c1c; color: #fff; cursor: pointer; }
   button.suave { background: #fff; color: #1c1c1c; }
   button:disabled { opacity: 0.35; cursor: default; }
+  select { padding: 9px 8px; font-size: 15px; border: 1px solid #1c1c1c; border-radius: 8px; background: #fff; color: #1c1c1c; }
+  .zona { display: flex; gap: 28px; align-items: flex-start; justify-content: center; }
+  .panel { position: sticky; top: 12px; width: min-content; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.12); font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 10px; text-align: right; }
+  thead th { font-size: 13px; font-weight: 500; color: #777; }
+  tbody th { text-align: left; font-size: 15px; font-weight: 600; white-space: nowrap; }
+  td { font-size: 30px; font-weight: 700; min-width: 4em; } /* cabe «123,456»: la tabla no cambia de ancho con los números */
+  #estadoVivo { font-size: 14px; color: #555; margin: 8px 2px; min-height: 36px; }
   #aviso { font-size: 14px; color: #444; min-height: 18px; text-align: center; max-width: 640px; }
   #aviso.error { color: #a4262c; }
   canvas { background: #fff; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 6px 24px rgba(0,0,0,0.06);
-    height: min(calc(100vh - 250px), calc((100vw - 32px) * 280 / 216)); min-height: 420px; width: auto; }
+    height: min(calc(100vh - 250px), calc((100vw - 620px) * 280 / 216)); min-height: 420px; width: auto; }
+  @media (max-width: 960px) { /* móvil: la tabla encima de la hoja */
+    header { grid-template-columns: 1fr; gap: 6px; padding: 10px 16px; }
+    header .enlaces { flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+    .zona { flex-direction: column; align-items: center; width: 100%; }
+    main { padding: 12px 8px 24px; }
+    .panel { position: static; max-width: 100%; overflow-x: auto; }
+    tbody th { white-space: normal; font-size: 13px; }
+    th, td { padding: 4px; }
+    td { font-size: 22px; min-width: 2.8em; }
+    canvas { height: min(calc(100vh - 250px), calc((100vw - 32px) * 280 / 216)); }
+  }
 </style>
 </head>
 <body>
@@ -41,12 +61,31 @@
   <div class="barra">
     <button id="conectar">Conectar bolígrafo</button>
     <button id="guardar" disabled>Guardar</button>
-    <button id="descartar" class="suave" disabled>Descartar</button>
+    <select id="formato" title="Formato del fichero que se guarda"><option>.csv</option><option>.svc</option><option>.json</option><option>_balanza.csv</option></select>
+    <button id="descartar" class="suave" disabled>Nueva grabación</button>
+    <button id="balanza" class="suave">Conectar balanza</button>
+    <label id="velocidad" title="Tiene que coincidir con la configurada en la báscula">Velocidad de la báscula <select id="baudios"><option>300</option><option>600</option><option>1200</option><option>2400</option><option>4800</option><option selected>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select> baudios</label>
   </div>
   <div id="aviso"></div>
-  <div class="hoja">
-    <div class="fila"><span id="puntos"></span><span id="paginas" class="paginas" hidden><button id="anterior" class="suave mini">◀</button><span id="pagina"></span><button id="siguiente" class="suave mini">▶</button></span></div>
-    <canvas id="lienzo" width="864" height="1120"></canvas>
+  <div class="zona">
+    <div class="panel">
+      <table id="tabla">
+        <thead><tr><th>Último segundo</th><th>media</th><th>mín.</th><th>máx.</th></tr></thead>
+        <tbody>
+          <tr><th>Presión</th><td></td><td></td><td></td></tr>
+          <tr><th>Inclinación X</th><td></td><td></td><td></td></tr>
+          <tr><th>Inclinación Y</th><td></td><td></td><td></td></tr>
+          <tr><th>Giro</th><td></td><td></td><td></td></tr>
+          <tr><th>Puntos/s</th><td></td><td></td><td></td></tr>
+          <tr hidden><th>Balanza (g)</th><td colspan="3"></td></tr>
+        </tbody>
+      </table>
+      <p id="estadoVivo"></p>
+    </div>
+    <div class="hoja">
+      <div id="paginas" class="fila paginas" hidden><button id="anterior" class="suave mini">◀</button><span id="pagina"></span><button id="siguiente" class="suave mini">▶</button></div>
+      <canvas id="lienzo" width="864" height="1120"></canvas>
+    </div>
   </div>
 </main>
 <script type="module" src="app.js"></script>

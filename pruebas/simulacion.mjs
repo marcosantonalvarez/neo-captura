@@ -65,12 +65,15 @@ export async function ejecutar() {
   const res = [];
   const ok = (cond, msg) => res.push(`${cond ? "OK   " : "FALLO"} ${msg}`);
   const hasta = async (cond, ms = 10000) => { const t0 = Date.now(); while (!cond()) { if (Date.now() - t0 > ms) return false; await espera(50); } return true; };
-  const estado = () => $("estado").textContent, aviso = () => $("aviso").textContent, puntos = () => $("puntos").textContent;
+  const estado = () => $("estado").textContent, aviso = () => $("aviso").textContent, puntos = () => $("lienzo").title;
   const ficheros = {}, dialogos = [];
-  globalThis.showDirectoryPicker = async () => ({ name: "prueba", getFileHandle: async (n) => ({ createWritable: async () => {
-    let s = ""; return { write: async (t) => { s += t; }, close: async () => { ficheros[n] = s; } };
-  } }) });
-  globalThis.confirm = (m) => { dialogos.push(m); return true; };
+  let blob = null; // las descargas se quedan aquí en vez de ir a la carpeta de descargas
+  URL.createObjectURL = (b) => { blob = b; return "blob:prueba"; };
+  URL.revokeObjectURL = () => {};
+  HTMLAnchorElement.prototype.click = function () { if (this.download) ficheros[this.download] = blob; };
+  const guardar = async (formato) => { $("formato").value = formato; $("guardar").click(); };
+  let responder = true;
+  globalThis.confirm = (m) => { dialogos.push(m); return responder; };
   if (localStorage.getItem("neoCapturaGuardados")) return ["ERROR: ejecutar en una página recién cargada tras localStorage.clear()"];
   const boli = crearBoli();
   const conectar = async () => { $("conectar").click(); return hasta(() => $("conectar").hidden && $("estado").classList.contains("conectado")); };
@@ -90,29 +93,43 @@ export async function ejecutar() {
   ok(boli.ordenes.slice(0, 2).join() === "downsampling false,sin conexión true", `ajustes: ${boli.ordenes.slice(0, 2)}`);
   ok(!$("guardar").disabled && $("conectar").hidden, "Guardar activado y Conectar oculto");
 
+  // 1b. Reconectar con esa memoria en pantalla sin guardar: ni se repite ni se borra del bolígrafo.
+  boli.desconectar();
+  ok(await conectar(), "reconecta con la memoria en pantalla");
+  ok(await hasta(() => /: 0 trazos/.test(aviso())), `aviso: ${aviso()}`);
+  ok(puntos() === "5 puntos" && boli.borrados === 0, `ni se repite ni se borra (${puntos()}, ${boli.borrados} borrados)`);
+
   // 2. Escribir conectado: todo aparece (tramas reales: 1 trazo, 1947 puntos).
   escribir();
   ok(puntos() === "1952 puntos", `tras escribir: ${puntos()}`);
   ok(!$("paginas").hidden && /de 2$/.test($("pagina").textContent), `dos páginas en el visor: ${$("pagina").textContent}`);
 
-  // 3. Guardar: tres ficheros iguales a los que da la capa de datos con lo mismo; se borra la memoria del bolígrafo.
-  $("guardar").click();
+  // 3. Guardar: un fichero por formato, iguales a los que da la capa de datos con lo mismo; la pantalla no se borra.
+  // El .json y el .svc no cuentan como guardado; el .csv sí, y borra la memoria del bolígrafo.
+  await guardar(".json"); await guardar(".svc");
+  ok(boli.borrados === 0, "el .json y el .svc no borran la memoria del bolígrafo");
+  responder = false; $("descartar").click(); responder = true;
+  ok(dialogos.length === 1 && puntos() === "1952 puntos", "«Nueva grabación» pregunta si falta el .csv");
+  await guardar(".csv");
   ok(await hasta(() => /Memoria del bolígrafo borrada/.test(aviso())), `guardado: ${aviso()}`);
-  const nombres = Object.keys(ficheros).sort();
-  ok(nombres.length === 3 && nombres.every((n) => /^neo_\d{8}-\d{6}\.(csv|json|svc)$/.test(n)), `ficheros: ${nombres}`);
-  const c = crearCaptura(); c.grabando = true; const lector = crearLector(c.evento);
+  const nombres = Object.keys(ficheros).sort(), base = nombres[0]?.slice(0, 19);
+  ok(nombres.length === 3 && nombres.every((n) => n.startsWith(base) && /^neo_\d{8}-\d{6}\.(csv|json|svc)$/.test(n)), `ficheros: ${nombres}`);
+  for (const n of nombres) ficheros[n] = await ficheros[n].text();
+  const c = crearCaptura(); const lector = crearLector(c.evento);
   for (const l of lineas) { const { t, hex } = JSON.parse(l); lector(Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16)), t); }
   const m = crearCaptura(); const lm = crearLector(m.evento); for (const t of await bloqueMemoria(MEM)) lm(t, 0);
-  const esperado = [...c.trazos, ...(await leerMemoria(m.bloques))].filter((tr) => tr.puntos.length).sort((a, b) => a.tBajada - b.tBajada);
-  const svc = ficheros[nombres.find((n) => n.endsWith(".svc"))], csv = ficheros[nombres.find((n) => n.endsWith(".csv"))];
-  const json = JSON.parse(ficheros[nombres.find((n) => n.endsWith(".json"))]);
+  const esperado = [...c.trazos, ...(await leerMemoria(m.bloques))].filter((tr) => tr.puntos.length || tr.errores.length).sort((a, b) => a.tBajada - b.tBajada);
+  const svc = ficheros[`${base}.svc`], csv = ficheros[`${base}.csv`], json = JSON.parse(ficheros[`${base}.json`]);
   const difiere = (x, y) => { const X = x.split("\n"), Y = y.split("\n"); const i = X.findIndex((l, k) => l !== Y[k]); return i < 0 ? "" : ` — línea ${i}: «${X[i]}» frente a «${Y[i]}»`; };
   ok(svc === generarSvc(esperado, c.desfase), `.svc idéntico al de la capa de datos (${svc.split("\n")[0]} filas)${difiere(svc, generarSvc(esperado, c.desfase))}`);
-  ok(csv === generarCsv(esperado, c.desfase), ".csv idéntico");
+  const sinPosicion = c.trazos.reduce((n, tr) => n + tr.errores.length, 0);
+  ok(csv === generarCsv(esperado, c.desfase) && csv.split("\n").filter((l) => /^\d+,[^,]*,,,/.test(l)).length === sinPosicion, `.csv idéntico, con ${sinPosicion} filas sin posición`);
   const j2 = JSON.parse(generarJson(esperado, c.desfase, json.fichero));
   ok(JSON.stringify({ ...json, guardado: 0 }) === JSON.stringify({ ...j2, guardado: 0 }), `.json idéntico (${json.puntos} puntos, ${json.trazos} trazos, ${json.paginas.length} páginas)`);
-  ok(boli.borrados === 1 && boli.memoria.length === 0, "memoria borrada del bolígrafo tras guardar");
-  ok(puntos() === "" && $("guardar").disabled && $("paginas").hidden, "pantalla limpia tras guardar");
+  ok(boli.borrados === 1 && boli.memoria.length === 0, "memoria borrada del bolígrafo una sola vez");
+  ok(puntos() === "1952 puntos", "la pantalla sigue igual tras guardar");
+  $("descartar").click();
+  ok(puntos() === "" && $("guardar").disabled && $("paginas").hidden && dialogos.length === 1, "«Nueva grabación» limpia sin preguntar tras bajar el .csv");
 
   // 4. Desconexión.
   boli.desconectar();
@@ -130,9 +147,18 @@ export async function ejecutar() {
   boli.memoria = MEM2;
   ok(await conectar(), "reconecta");
   ok(await hasta(() => puntos() === "1949 puntos"), `lo de antes y lo de la memoria juntos: ${puntos()}`);
-  // Descartar: quita la pantalla y no toca la memoria del bolígrafo.
+  // «Nueva grabación» sin haber guardado: pregunta, quita la pantalla y no toca la memoria del bolígrafo.
   $("descartar").click();
-  ok(puntos() === "" && boli.borrados === 2 && boli.memoria.length === 1 && dialogos.length === 1, "Descartar limpia la pantalla sin borrar la memoria");
+  ok(puntos() === "" && boli.borrados === 2 && boli.memoria.length === 1 && dialogos.length === 2, "«Nueva grabación» pregunta y limpia sin borrar la memoria");
+
+  // 6b. «Nueva grabación» con el bolígrafo apoyado: el resto del trazo sigue en la grabación nueva.
+  const enviar = (ls) => { for (const l of ls) { const { t, hex } = JSON.parse(l); globalThis.neoPaquete(Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16)), t); } };
+  const mitad = Math.floor(lineas.length / 2);
+  enviar(lineas.slice(0, mitad));
+  const antes = Number(puntos().replace(/\D/g, ""));
+  $("descartar").click(); enviar(lineas.slice(mitad));
+  ok(antes > 0 && Number(puntos().replace(/\D/g, "")) === 1947 - antes, `el trazo sigue: ${puntos()} (antes ${antes})`);
+  $("descartar").click();
 
   // 7. Desconexión durante la descarga de la memoria: no se queda colgada.
   boli.desconectar();

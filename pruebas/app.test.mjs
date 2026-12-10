@@ -9,7 +9,6 @@ const MEDICION = `${process.env.HOME}/Shearn/boli_investigacion/medicion`;
 
 function reproducir(sesion) {
   const c = crearCaptura();
-  c.grabando = true;
   const lector = crearLector(c.evento);
   for (const linea of readFileSync(`${MEDICION}/${sesion}/paquetes_crudos.ndjson`, "utf8").split("\n")) {
     if (!linea.trim()) continue;
@@ -20,8 +19,8 @@ function reproducir(sesion) {
 }
 
 const CASOS = [
-  { sesion: "2026-12-02_130549", puntos: 5916, trazos: 101, desfase: [5000, 5600] },
-  { sesion: "2026-12-03_133656", puntos: 1947, trazos: 1, desfase: [6500, 7500] },
+  { sesion: "2026-12-02_130549", puntos: 5916, trazos: 101, desfase: [5000, 5600], errores: 298 },
+  { sesion: "2026-12-03_133656", puntos: 1947, trazos: 1, desfase: [6500, 7500], errores: 179 },
 ];
 
 for (const caso of CASOS) {
@@ -56,8 +55,14 @@ for (const caso of CASOS) {
     assert.ok(Math.abs(aire - esperado) <= 2 * trazos.length, `aire ${aire} frente a ${esperado}`);
     assert.ok(tiempoSvcAnalytics(lista[0], 1) > 0);
 
+    // .csv: los puntos y las tramas sin posición (la cámara no lee el patrón), con presión y sin x, y ni inclinación.
     const csv = generarCsv(c.trazos, c.desfase).trimEnd().split("\n");
-    assert.equal(csv.length, puntos + 1);
+    const sinPosicion = csv.filter((l) => /^\d+,[^,]*,,,\d+,\d+,\d+,,,$/.test(l));
+    assert.equal(csv.length, puntos + caso.errores + 1);
+    assert.equal(sinPosicion.length, caso.errores);
+    assert.ok(sinPosicion.every((l) => +l.split(",")[4] >= 1 && +l.split(",")[4] <= 852));
+    const t = csv.slice(1).map((l) => +l.split(",")[5]);
+    assert.ok(t.every((x, k) => !k || x >= t[k - 1] || csv[k + 1].split(",")[0] !== csv[k].split(",")[0]), "en orden de hora dentro de cada trazo");
     const meta = JSON.parse(generarJson(c.trazos, c.desfase, "prueba.svc"));
     assert.equal(meta.puntos, puntos);
     assert.equal(meta.trazos, trazos.length);

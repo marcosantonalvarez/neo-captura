@@ -36,7 +36,7 @@ function descodificar(raw, llegada, alEvento) {
   else if (cmd === 0x6a) alEvento({ tipo: "subida", tBoli: u64(d, 1), llegada });
   else if (cmd === 0x6c) alEvento({ tipo: "punto", dt: d[1], p: u16(d, 2), x: (u16(d, 4) * 100 + d[8]) / 100, y: (u16(d, 6) * 100 + d[9]) / 100,
     tx: d[10], ty: d[11], giro: u16(d, 12) });
-  else if (cmd === 0x6d) alEvento({ tipo: "error", dt: d[1] }); // imagen sin leer: también avanza el reloj
+  else if (cmd === 0x6d) alEvento({ tipo: "error", dt: d[1], p: u16(d, 2) }); // imagen sin leer: avanza el reloj y trae la presión
   else if (cmd === 0x6b) alEvento({ tipo: "pagina", pagina: `${d[4]}.${d[1] | (d[2] << 8) | (d[3] << 16)}.${u32(d, 5)}.${u32(d, 9)}` });
   else if (cmd === 0x84) alEvento({ tipo: "estado", tBoli: u64(d, 3), llegada, // respuesta de estado: hora y ajustes
     memoriaUsada: d[15], guardadoSinConexion: d[21] === 1, downSampling: d[24] === 1 });
@@ -54,7 +54,7 @@ export async function leerMemoria(bloques) {
       new Blob([b.datos]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
     let i = 0;
     for (let s = 0; s < b.trazos && i + 27 <= d.length; s++) {
-      const tr = { pagina: `${b.libreta}.${u32(d, i)}`, tBajada: u64(d, i + 4), tSubida: u64(d, i + 12), puntos: [] };
+      const tr = { pagina: `${b.libreta}.${u32(d, i)}`, tBajada: u64(d, i + 4), tSubida: u64(d, i + 12), puntos: [], errores: [] };
       const n = u16(d, i + 25);
       let t = tr.tBajada;
       i += 27;
@@ -73,7 +73,7 @@ export async function leerMemoria(bloques) {
 // Hora de cada punto = hora de bajada + incrementos. El desfase del reloj del bolígrafo respecto al
 // ordenador es el máximo de (hora del bolígrafo − llegada) en bajadas y subidas.
 export function crearCaptura(alPunto = () => {}) {
-  const c = { trazos: [], grabando: false, desfase: -Infinity, actual: null, tBoli: null, pagina: null, bloques: [] };
+  const c = { trazos: [], desfase: -Infinity, actual: null, tBoli: null, pagina: null, bloques: [] };
   c.evento = (ev) => {
     if (ev.llegada !== undefined) c.desfase = Math.max(c.desfase, ev.tBoli - ev.llegada);
     if (ev.tipo === "memoria") c.bloques.push(ev);
@@ -82,10 +82,11 @@ export function crearCaptura(alPunto = () => {}) {
     if (ev.tipo === "pagina") { c.pagina = ev.pagina; if (c.actual) c.actual.pagina = ev.pagina; }
     if (ev.tipo === "bajada") {
       c.tBoli = ev.tBoli;
-      c.actual = { tBajada: ev.tBoli, tSubida: null, pagina: c.pagina, puntos: [] };
-      if (c.grabando) c.trazos.push(c.actual);
+      c.actual = { tBajada: ev.tBoli, tSubida: null, pagina: c.pagina, puntos: [], errores: [] };
+      c.trazos.push(c.actual);
     } else if (ev.tipo === "punto" || ev.tipo === "error") {
       if (c.tBoli !== null) c.tBoli += ev.dt;
+      if (ev.tipo === "error" && c.actual) c.actual.errores.push({ t: c.tBoli, p: ev.p }); // presión sin posición
       if (ev.tipo === "punto" && c.actual) {
         const q = { x: ev.x, y: ev.y, p: ev.p, t: c.tBoli, tx: ev.tx, ty: ev.ty, giro: ev.giro };
         c.actual.puntos.push(q);
@@ -125,11 +126,13 @@ export function generarSvc(trazos, desfase, { unidadesPorMm = UNIDADES_POR_MM, a
   return `${filas.length}\n${filas.join("\n")}\n`;
 }
 
-// CSV con los datos en bruto del bolígrafo: un punto por fila, sin convertir.
+// CSV con los datos en bruto del bolígrafo: un punto por fila, sin convertir. Las tramas en las que la cámara no leyó
+// el patrón van en orden de hora con su presión, y x, y e inclinación vacías.
 export function generarCsv(trazos, desfase) {
   const filas = ["trazo,pagina,x_ncode,y_ncode,presion,t_boli_ms,t_ordenador_ms,inclinacion_x,inclinacion_y,giro"];
   trazos.forEach((tr, i) => {
-    for (const q of tr.puntos) filas.push([i + 1, tr.pagina ?? "", q.x, q.y, q.p, q.t, Math.round(q.t - desfase), q.tx, q.ty, q.giro].join(","));
+    for (const q of [...tr.puntos, ...tr.errores].sort((a, b) => a.t - b.t))
+      filas.push([i + 1, tr.pagina ?? "", q.x, q.y, q.p, q.t, Math.round(q.t - desfase), q.tx, q.ty, q.giro].join(","));
   });
   return filas.join("\n") + "\n";
 }
@@ -147,10 +150,23 @@ export function generarJson(trazos, desfase, fichero) {
       azimut_altitud: "0 (el bolígrafo no los da en grados)", estado_0: "una fila al levantar y otra antes de apoyar" },
   }, null, 2) + "\n";
 }
+
+// ---------- Balanza (Web Serial) ----------
+// Líneas de texto terminadas en CR, LF o CRLF; el peso es el primer número con signo (coma o punto decimal) seguido
+// de «g» (no kg ni mg; la «S» de estable de Gram puede ir detrás). Se quita el bit alto por las balanzas a 7E1.
+// Devuelve las líneas completas y el resto sin terminar, que se antepone al siguiente trozo.
+export function leerBalanza(resto, bytes) {
+  const lineas = (resto + String.fromCharCode(...bytes.map((b) => b & 0x7f))).split(/\r\n|\r|\n/);
+  return { resto: lineas.pop(), lecturas: lineas.filter((l) => l.trim()).map((linea) => {
+    const numero = linea.match(/([-+]?\s*\d+(?:[.,]\d+)?)\s*g/i)?.[1].replace(/\s/g, "");
+    return { gramos: numero ? Number(numero.replace(",", ".")) : null, numero, linea };
+  }) };
+}
+
+export function generarCsvBalanza(lecturas) {
+  return ["t_ordenador_ms,gramos,linea", ...lecturas.map((l) => `${l.t},${l.gramos ?? ""},"${l.linea.replaceAll('"', '""')}"`)].join("\n") + "\n";
+}
 // ---------- Interfaz ----------
-// Conectado, todo lo que se escribe aparece y se queda en pantalla. «Guardar» lo guarda a la vez en .svc, .csv y
-// .json y deja la pantalla limpia. Al conectar, la aplicación descarga sola lo escrito sin conexión (la memoria del
-// bolígrafo) y lo añade; se borra del bolígrafo cuando se ha guardado.
 if (typeof document !== "undefined") iniciar();
 
 function iniciar() {
@@ -165,7 +181,10 @@ function iniciar() {
     `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
   let sdk = null, pluma = null, conectado = false, conexion = 0, intento = 0, probada = false;
   let fase = "Sin conectar", ocupado = "", vista = null, previo = null;
-  let memoria = null; // libretas descargadas de la memoria: se borran del bolígrafo al guardar
+  let memoria = null; // libretas descargadas de la memoria: se borran del bolígrafo al guardar el .csv
+  let puerto = null, lectorSerie = null, lecturas = []; // balanza
+  let nombre = null, csvHasta = 0, balanzaHasta = 0; // nombre de esta grabación y datos ya bajados en .csv y _balanza.csv
+  let muestras = []; // lo que ha llegado del bolígrafo en el último segundo, para la tabla
   // Trazos ya guardados (también entre sesiones): si vuelven a llegar de la memoria, no se repiten.
   const guardados = new Set(JSON.parse(localStorage.getItem("neoCapturaGuardados") || "[]"));
 
@@ -181,9 +200,10 @@ function iniciar() {
     if (tr.pagina !== vista) verPagina(tr.pagina); // al cambiar de página, el visor la sigue
     else { dibujar(q, primero); pintar(); }
   });
-  captura.grabando = true; // se graba todo lo que llega
   const trazos = () => captura.trazos.filter((tr) => tr.puntos.length);
   const paginas = () => [...new Set(trazos().map((tr) => tr.pagina))];
+  const nBoli = () => captura.trazos.reduce((s, tr) => s + tr.puntos.length + tr.errores.length, 0);
+  const sinGuardar = () => nBoli() > csvHasta || lecturas.length > balanzaHasta;
   function verPagina(p) {
     vista = p;
     ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
@@ -191,8 +211,11 @@ function iniciar() {
     pintar();
   }
   const pasarPagina = (paso) => { const ps = paginas(); verPagina(ps[(ps.indexOf(vista) + paso + ps.length) % ps.length]); };
-  function vaciar() {
-    captura.trazos = [];
+  function vaciar() { // con el bolígrafo apoyado, el resto del trazo sigue en la grabación nueva
+    captura.trazos = captura.actual ? [captura.actual = { ...captura.actual, puntos: [], errores: [] }] : [];
+    lecturas = [];
+    nombre = null;
+    csvHasta = balanzaHasta = 0;
     vista = null;
     ctx.clearRect(0, 0, $("lienzo").width, $("lienzo").height);
     pintar();
@@ -201,9 +224,11 @@ function iniciar() {
     const ts = trazos(), n = ts.reduce((s, tr) => s + tr.puntos.length, 0), ps = paginas();
     $("estado").textContent = ocupado || fase;
     $("estado").className = `estado ${conectado ? "conectado" : ""}`;
-    $("puntos").textContent = n ? `${n.toLocaleString("es-ES")} puntos` : "";
+    $("lienzo").title = n ? `${n} puntos` : ""; // sin texto en pantalla: solo al pasar el ratón
     $("conectar").hidden = conectado;
-    $("guardar").disabled = $("descartar").disabled = !n || !!ocupado;
+    $("guardar").disabled = $("descartar").disabled = !(nBoli() || lecturas.length) || !!ocupado;
+    $("balanza").textContent = puerto ? "Desconectar balanza" : "Conectar balanza";
+    $("baudios").disabled = !!puerto;
     $("paginas").hidden = ps.length < 2;
     $("pagina").textContent = `Página ${String(vista ?? "?").split(".").pop()} · ${ps.indexOf(vista) + 1} de ${ps.length}`;
   }
@@ -215,11 +240,34 @@ function iniciar() {
     espera = { pred, fin };
     try { accion(); } catch (e) { console.warn("Neo Captura: orden fallida", e); fin(null); }
   });
-  const lector = crearLector(captura.evento);
+  const lector = crearLector((ev) => {
+    captura.evento(ev);
+    if (ev.tipo === "punto" || ev.tipo === "error") muestras.push({ ...ev, t: Date.now() });
+  });
+
+  // Tabla en vivo: media, mínimo y máximo del último segundo, 2 veces por segundo; de la balanza, la última lectura.
+  function pintarTabla() {
+    const filas = $("tabla").tBodies[0].rows, ul = lecturas.at(-1);
+    muestras = muestras.filter((m) => m.t >= Date.now() - 1000);
+    const con = muestras.filter((m) => m.tipo === "punto");
+    const fila = (i, xs) => [...filas[i].cells].slice(1).forEach((c, k) => {
+      c.textContent = xs.length ? Math.round([xs.reduce((a, b) => a + b, 0) / xs.length, Math.min(...xs), Math.max(...xs)][k]) : "—";
+    });
+    fila(0, muestras.map((m) => m.p));
+    for (const [i, k] of [[1, "tx"], [2, "ty"], [3, "giro"]]) fila(i, con.map((m) => m[k]));
+    filas[4].cells[1].textContent = muestras.length ? con.length : "—";
+    filas[5].hidden = !puerto;
+    filas[5].cells[1].textContent = ul ? ul.numero ?? ul.linea.trim() : "—";
+    $("estadoVivo").textContent = !muestras.length ? "Sin datos del bolígrafo en el último segundo."
+      : con.length < muestras.length ? `${muestras.length - con.length} tramas/s sin posición (la presión sí llega).` : "";
+    pintar();
+  }
+  setInterval(pintarTabla, 500);
   escucharCrudo(lector);
   globalThis.neoPaquete = lector; // para probar sin bolígrafo: neoPaquete(bytes, horaDeLlegada)
 
   const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent);
+  if (!navigator.serial) $("balanza").hidden = $("velocidad").hidden = true;
   if (!navigator.bluetooth) aviso(linux ? "En Linux, Chrome trae el Bluetooth desactivado: abre chrome://flags/#enable-web-bluetooth, ponlo en «Enabled» y reinicia Chrome."
     : "Este navegador no puede conectar con el bolígrafo. Abre la aplicación en Google Chrome, en un ordenador.", true);
 
@@ -321,14 +369,14 @@ function iniciar() {
     const nuevos = leidos.filter((tr) => tr.puntos.length && !ya.has(clave(tr)) && !guardados.has(clave(tr)));
     log("memoria:", leidos.length, "trazos,", captura.anunciados, "anunciados,", nuevos.length, "nuevos");
     memoria = completa ? { notas, conexion: esta } : null;
-    if (completa && !nuevos.length) { // todo lo que tenía ya estaba guardado
+    if (completa && leidos.every((tr) => !tr.puntos.length || guardados.has(clave(tr)))) { // todo lo que tenía ya estaba guardado
       if (await borrarMemoria()) aviso("La memoria del bolígrafo ya estaba guardada: se ha borrado del bolígrafo.");
       return;
     }
     captura.trazos = [...captura.trazos, ...nuevos].sort((a, b) => a.tBajada - b.tBajada);
     if (nuevos.length) verPagina(nuevos[0].pagina);
     const n = new Set(nuevos.map((tr) => tr.pagina)).size;
-    if (completa) aviso(`Descargado de la memoria del bolígrafo: ${nuevos.length} trazos${n > 1 ? ` en ${n} páginas` : ""}. Al guardar, se borrará del bolígrafo.`);
+    if (completa) aviso(`Descargado de la memoria del bolígrafo: ${nuevos.length} trazos${n > 1 ? ` en ${n} páginas` : ""}. Al guardar el .csv, se borrará del bolígrafo.`);
     else aviso(`Descarga incompleta de la memoria (${leidos.length} de ${captura.anunciados} trazos). Guarda lo descargado y vuelve a conectar el bolígrafo; su memoria no se borrará.`, true);
     pintar();
   }
@@ -349,61 +397,74 @@ function iniciar() {
     return ok;
   }
 
+  // Guardar: descarga un fichero en el formato elegido y deja la pantalla como está, para poder bajar otros formatos
+  // de la misma grabación. Lo del bolígrafo queda guardado al bajar el .csv (y entonces se borra su memoria); lo de
+  // la balanza, al bajar el _balanza.csv.
   $("guardar").onclick = async () => {
-    const ts = trazos().sort((a, b) => a.tBajada - b.tBajada); // en orden de hora, venga del directo o de la memoria
-    if (!Number.isFinite(captura.desfase)) return aviso("Falta la hora del bolígrafo: vuelve a conectarlo y guarda otra vez.", true);
-    const nombre = `neo_${nuevoSello()}`;
-    let donde;
-    try {
-      donde = await guardarFicheros([[`${nombre}.svc`, generarSvc(ts, captura.desfase)], [`${nombre}.csv`, generarCsv(ts, captura.desfase)],
-        [`${nombre}.json`, generarJson(ts, captura.desfase, `${nombre}.svc`)]]);
-    } catch (e) { return aviso(`No se pudo guardar: ${e?.message || e}. Vuelve a pulsar «Guardar» y elige la carpeta.`, true); }
-    if (!donde) return; // se canceló la elección de carpeta
+    const ts = captura.trazos.filter((tr) => tr.puntos.length || tr.errores.length).sort((a, b) => a.tBajada - b.tBajada); // en orden de hora
+    const d = captura.desfase, f = $("formato").value;
+    if (f !== "_balanza.csv" && !Number.isFinite(d)) return aviso("Falta la hora del bolígrafo: vuelve a conectarlo y guarda otra vez.", true);
+    nombre ??= `neo_${nuevoSello()}`;
+    descargar(nombre + f, { ".csv": () => generarCsv(ts, d), ".svc": () => generarSvc(ts, d), ".json": () => generarJson(ts, d, `${nombre}.svc`),
+      "_balanza.csv": () => generarCsvBalanza(lecturas) }[f]());
+    const hecho = `Descargado ${nombre}${f} en la carpeta de descargas de Chrome.`;
+    aviso(hecho);
+    if (f === "_balanza.csv") balanzaHasta = lecturas.length;
+    if (f !== ".csv") return;
+    csvHasta = nBoli();
     for (const tr of ts) guardados.add(clave(tr));
     localStorage.setItem("neoCapturaGuardados", JSON.stringify([...guardados].slice(-20000)));
     const borrar = memoria && memoria.conexion === conexion && conectado; // si se desconectó, puede haber algo nuevo en la memoria
     if (!borrar) memoria = null;
-    vaciar();
-    const hecho = `Guardado en ${donde}: ${nombre}.svc, .csv y .json.`;
-    aviso(hecho);
     if (borrar && (await borrarMemoria())) aviso(`${hecho} Memoria del bolígrafo borrada.`);
   };
   $("descartar").onclick = () => {
-    if (!confirm("¿Quitar de la pantalla lo escrito, sin guardarlo?")) return;
-    memoria = null; // lo que venía de la memoria sigue en el bolígrafo y se volverá a descargar al conectar
+    if (sinGuardar() && !confirm("¿Empezar una grabación nueva? Falta guardar el .csv o el _balanza.csv y se perderá.")) return;
+    memoria = null; // lo que venía de la memoria y no se guardó sigue en el bolígrafo y se volverá a descargar al conectar
     vaciar();
     aviso();
   };
   $("anterior").onclick = () => pasarPagina(-1);
   $("siguiente").onclick = () => pasarPagina(1);
-  addEventListener("beforeunload", (e) => { if (trazos().length) e.preventDefault(); });
+
+  // Balanza: lee lo que mande (transmisión continua o al pulsar PRINT), sin enviarle órdenes. Cada línea se guarda con
+  // la hora del ordenador al llegar (Date.now(), el mismo reloj que t_ordenador_ms del .csv).
+  const cerrarBalanza = () => { puerto = null; lectorSerie?.cancel().catch(() => {}); };
+  $("balanza").onclick = async () => {
+    if (puerto) return cerrarBalanza();
+    let p;
+    try {
+      p = await navigator.serial.requestPort();
+      await p.open({ baudRate: Number($("baudios").value) });
+    } catch (e) { if (e?.name !== "NotFoundError") aviso(`No se pudo abrir la balanza: ${e?.message || e}`, true); return; }
+    puerto = p; pintar();
+    let resto = "";
+    while (puerto === p && p.readable) { // un error de la línea serie (paridad, desbordamiento…) no corta la lectura
+      lectorSerie = p.readable.getReader();
+      try {
+        for (let r; !(r = await lectorSerie.read()).done;) {
+          const t = Date.now(), b = leerBalanza(resto, r.value);
+          resto = b.resto.slice(-200); // sin saltos de línea (baudios equivocados) no crece sin límite
+          for (const l of b.lecturas) lecturas.push({ t, ...l });
+        }
+      } catch (e) { log("balanza", e); } finally { lectorSerie.releaseLock(); }
+    }
+    await p.close().catch(() => {});
+    if (puerto === p) { puerto = null; aviso("Se ha desconectado la balanza.", true); } // cable quitado
+    pintar();
+  };
+  addEventListener("pagehide", cerrarBalanza);
+  addEventListener("beforeunload", (e) => { if (sinGuardar()) e.preventDefault(); });
   pintar();
 }
 
-// Guarda los ficheros en la carpeta que se elige la primera vez (Chrome); si no se puede elegir, como descargas.
-let carpeta = null;
-async function guardarFicheros(ficheros) {
-  if (!globalThis.showDirectoryPicker) {
-    for (const [nombre, texto] of ficheros) {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([texto], { type: "text/plain" }));
-      a.download = nombre;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    }
-    return "Descargas";
-  }
-  try {
-    carpeta ??= await showDirectoryPicker({ id: "neo-captura", mode: "readwrite" });
-  } catch (e) { if (e?.name === "AbortError") return null; throw e; }
-  try {
-    for (const [nombre, texto] of ficheros) {
-      const w = await (await carpeta.getFileHandle(nombre, { create: true })).createWritable();
-      await w.write(texto);
-      await w.close();
-    }
-  } catch (e) { carpeta = null; throw e; } // la próxima vez se vuelve a elegir la carpeta
-  return `la carpeta «${carpeta.name}»`;
+// Descarga en la carpeta de descargas de Chrome, sin pedir permisos (un fichero por clic).
+function descargar(nombre, texto) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([texto], { type: "application/octet-stream" })); // en Android, sin «.txt» añadido
+  a.download = nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 // Copia cada notificación Bluetooth antes de que la reciba el SDK. Si el SDK se vuelve a suscribir

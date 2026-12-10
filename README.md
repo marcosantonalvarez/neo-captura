@@ -1,11 +1,19 @@
 # Neo Captura
 
 Página web para capturar escritura con el bolígrafo **Neo smartpen M1+** desde Google Chrome (Web Bluetooth).
-Conectar, grabar y guardar. Al guardar descarga tres ficheros:
+Conectar, grabar y guardar. «Guardar» descarga un fichero en el formato elegido, en la carpeta de descargas de Chrome
+y sin pedir permisos; la pantalla no se borra, así que se pueden bajar varios formatos de la misma grabación con el
+mismo nombre. «Nueva grabación» la vacía (avisa si falta el `.csv` o el `_balanza.csv`). La memoria del bolígrafo se
+borra al guardar el `.csv`.
 
+- `.csv` (por defecto): datos en bruto de cada punto (coordenadas Ncode, presión, horas, inclinación). Las tramas en las
+  que la cámara no leyó el patrón van como filas con presión y sin posición ni inclinación.
 - `.svc`: formato de HandAQUS y SVC ANALYTICS (número de filas y `x y t estado azimut altitud presión`, enteros).
-- `.csv`: datos en bruto de cada punto (coordenadas Ncode, presión, horas, inclinación).
 - `.json`: metadatos (desfase del reloj del bolígrafo y unidades del `.svc`).
+- `_balanza.csv` (si se conectó una balanza con «Conectar balanza», Web Serial): `t_ordenador_ms,gramos,linea`.
+
+Una tabla muestra en vivo la media, el mínimo y el máximo del último segundo de la presión, la inclinación X/Y y el giro,
+los puntos por segundo y la última lectura de la balanza; se actualiza 2 veces por segundo.
 
 Sin servidor: no envía datos a ningún sitio.
 
